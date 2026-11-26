@@ -13,15 +13,19 @@ from uuid import uuid4
 
 import uvicorn
 from aiokafka.admin import AIOKafkaAdminClient
-from fastapi import Body, FastAPI, Request
+from fastapi import Body, FastAPI, Request, Response
 from fastapi.openapi.utils import get_openapi
 from fastapi.responses import JSONResponse
 from psycopg import AsyncConnection
 from psycopg.rows import TupleRow
 from psycopg_pool import AsyncConnectionPool
 from redis.asyncio import Redis
-from redis.exceptions import RedisError
+from redis.backoff import NoBackoff
+from redis.exceptions import ResponseError
+from redis.exceptions import TimeoutError as RedisTimeoutError
+from redis.retry import Retry
 
+from features.breaker import CircuitBreaker, is_breaker_failure
 from features.errors import install_error_handlers, install_request_id_middleware
 from features.examples import (
     API_DESCRIPTION,
@@ -37,14 +41,30 @@ from features.examples import (
     READY_OK,
     apply_response_examples,
 )
+from features.fallback import SnapshotReader, fallback_values
 from features.freshness import serve
 from features.metrics import API_METRICS, ApiMetrics, start_metrics_server
 from features.settings import Settings
-from schemas import CATALOG, AppProblem, FeatureRequest, FeatureResponse, FeatureSpec, mask_pans
+from schemas import (
+    CATALOG,
+    FeatureRequest,
+    FeatureResponse,
+    FeatureSpec,
+    FeatureValue,
+    mask_pans,
+)
 from schemas.openapi_problems import finalize_documented_openapi
 
 _READY_TIMEOUT_S = 1.0
 _PORT = 8001
+_FEATURE_SOURCE = {
+    "description": (
+        "online when Redis served the vector, fallback when the snapshot did, "
+        "none when both stores failed."
+    ),
+    "schema": {"type": "string", "enum": ["online", "fallback", "none"]},
+    "example": "online",
+}
 _LOG_FIELDS = ("request_id", "card_token", "merchant_id", "ts", "latency_ms")
 _CATALOG_VERSION = 1
 
@@ -234,6 +254,29 @@ async def _probe_postgres(pool: AsyncConnectionPool[AsyncConnection[TupleRow]]) 
         await conn.execute("SELECT 1")
 
 
+def _observe(metrics: ApiMetrics, outcome: str, started: float) -> None:
+    metrics.request_duration.labels(outcome=outcome).observe(time.perf_counter() - started)
+
+
+async def _from_fallback(
+    request: Request,
+    body: FeatureRequest,
+    now: datetime,
+    reason: str,
+) -> tuple[dict[str, FeatureValue], str, str]:
+    """Snapshot vector, or catalog defaults when the reader is down too."""
+    reader = getattr(request.app.state, "reader", None)
+    try:
+        if reader is None:
+            raise ConnectionError("clickhouse reader is not connected")
+        snapshots = await reader.latest(body.card_token, body.merchant_id, now)
+    except Exception:
+        request.state.feature_reason = "both_stores_down"
+        return fallback_values(body, {}, now), "none", "both_down"
+    request.state.feature_reason = reason
+    return fallback_values(body, snapshots, now), "fallback", "fallback"
+
+
 def _log_request(body: FeatureRequest, request_id: object, started: float) -> None:
     logging.getLogger("features").info(
         "served features",
@@ -255,8 +298,11 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     redis = Redis.from_url(
         settings.redis_url,
         decode_responses=True,
-        socket_timeout=5.0,
-        socket_connect_timeout=5.0,
+        socket_timeout=0.5,
+        socket_connect_timeout=0.1,
+        retry_on_timeout=False,
+        retry=Retry(NoBackoff(), 0),
+        retry_on_error=[],
     )
     pool: AsyncConnectionPool[AsyncConnection[TupleRow]] = AsyncConnectionPool(
         settings.database_url,
@@ -265,13 +311,21 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
         open=False,
     )
     await pool.open(wait=True, timeout=30)
+    reader: SnapshotReader | None = None
+    try:
+        reader = await SnapshotReader.connect(settings)
+    except Exception:
+        logging.getLogger("features").warning("clickhouse reader unavailable")
     try:
         await upsert_catalog(pool)
         await assert_topic_partitions(settings)
         app.state.redis = redis
         app.state.pool = pool
+        app.state.reader = reader
         yield
     finally:
+        if reader is not None:
+            await reader.aclose()
         await pool.close()
         await redis.aclose()
 
@@ -292,8 +346,16 @@ def create_app(
         openapi_tags=OPENAPI_TAGS,
         lifespan=_lifespan,
     )
-    app.state.settings = settings or Settings.from_env()
+    resolved = settings or Settings.from_env()
+    app.state.settings = resolved
     app.state.metrics = API_METRICS if metrics is None else metrics
+    app.state.breaker = CircuitBreaker(
+        resolved.breaker_failures,
+        resolved.breaker_open_s,
+        resolved.breaker_close_after,
+    )
+    app.state.store_uninitialized = False
+    app.state.reader = None
     configure_logging()
     install_request_id_middleware(app)
     install_error_handlers(app)
@@ -351,6 +413,7 @@ def create_app(
         responses={
             200: {
                 "description": "Feature vector.",
+                "headers": {"X-Feature-Source": _FEATURE_SOURCE},
                 "content": {"application/json": {"example": FEATURE_RESPONSE_EXAMPLE}},
             }
         },
@@ -358,28 +421,64 @@ def create_app(
     async def post_features(
         body: Annotated[FeatureRequest, Body(openapi_examples=FEATURE_EXAMPLES)],
         request: Request,
+        response: Response,
     ) -> FeatureResponse:
         started = time.perf_counter()
         request_id = uuid4()
         metrics: ApiMetrics = request.app.state.metrics
+        breaker: CircuitBreaker = request.app.state.breaker
+        settings: Settings = request.app.state.settings
+        now = datetime.now(UTC)
+        features: dict[str, FeatureValue]
+        source = "online"
+        outcome = "ok"
+        settled = False
         try:
-            features = await serve(
-                request.app.state.redis,
-                body,
-                now=datetime.now(UTC),
-                n_partitions=request.app.state.settings.n_partitions,
-            )
-        except RedisError:
-            metrics.request_duration.labels(outcome="error").observe(time.perf_counter() - started)
-            _log_request(body, request_id, started)
-            raise AppProblem(
-                "upstream_unavailable",
-                "redis unavailable",
-                503,
-            ) from None
+            if getattr(request.app.state, "store_uninitialized", False):
+                features, source, outcome = await _from_fallback(
+                    request, body, now, "store_uninitialized"
+                )
+                settled = True
+            elif not breaker.allow():
+                features, source, outcome = await _from_fallback(
+                    request, body, now, "redis_breaker_open"
+                )
+                settled = True
+            else:
+                try:
+                    async with asyncio.timeout(settings.redis_call_timeout_ms / 1000):
+                        features = await serve(
+                            request.app.state.redis,
+                            body,
+                            now=now,
+                            n_partitions=settings.n_partitions,
+                        )
+                except ResponseError:
+                    settled = True
+                    _observe(metrics, "error", started)
+                    _log_request(body, request_id, started)
+                    raise
+                except Exception as exc:
+                    if not is_breaker_failure(exc):
+                        raise
+                    breaker.record_failure()
+                    settled = True
+                    reason = (
+                        "redis_timeout"
+                        if isinstance(exc, (TimeoutError, RedisTimeoutError))
+                        else "redis_connection"
+                    )
+                    features, source, outcome = await _from_fallback(request, body, now, reason)
+                else:
+                    breaker.record_success()
+                    settled = True
+        finally:
+            if not settled:
+                breaker.abandon()
+        response.headers["X-Feature-Source"] = source
         for name, value in features.items():
             metrics.values.labels(feature=name, status=value.status.value).inc()
-        metrics.request_duration.labels(outcome="ok").observe(time.perf_counter() - started)
+        _observe(metrics, outcome, started)
         _log_request(body, request_id, started)
         return FeatureResponse(request_id=request_id, features=features)
 

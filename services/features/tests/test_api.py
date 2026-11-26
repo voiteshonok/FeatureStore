@@ -1,16 +1,44 @@
 import json
 import logging
+from datetime import UTC, datetime
 
 import pytest
 from fakeredis import FakeAsyncRedis
 from httpx import ASGITransport, AsyncClient
 from prometheus_client import CollectorRegistry
 from redis.exceptions import ConnectionError as RedisConnectionError
+from redis.exceptions import ResponseError
 
 from features.api import JsonFormatter, _partition_count, create_app
+from features.fallback import Snapshot
 from features.metrics import ApiMetrics, api_metrics
 from features.settings import Settings
 from schemas import CATALOG
+
+
+class _Raise:
+    def __init__(self, exc: BaseException) -> None:
+        self.exc = exc
+
+    def pipeline(self, *, transaction: bool = False) -> object:
+        raise self.exc
+
+
+class _SnapshotReader:
+    def __init__(self, *, fail: bool = False) -> None:
+        self.fail = fail
+
+    async def latest(
+        self,
+        card_token: str | None,
+        merchant_id: str | None,
+        now: object,
+    ) -> dict[str, Snapshot | None]:
+        _ = (card_token, merchant_id, now)
+        if self.fail:
+            raise OSError("clickhouse down")
+        when = datetime(2026, 6, 1, tzinfo=UTC)
+        return {"card": Snapshot(when, when, {"card_cnt_1m": 5}), "merchant": None}
 
 
 class _RedisDown:
@@ -132,17 +160,20 @@ async def test_nine_feature_values_are_counted_with_their_status() -> None:
     assert counted == 9
 
 
-async def test_redis_error_records_outcome_error() -> None:
+async def test_redis_error_records_outcome_fallback() -> None:
     registry = CollectorRegistry()
     app = _app(_RedisDown(), metrics=api_metrics(registry))
+    app.state.reader = _SnapshotReader()
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
         response = await client.post("/v1/features", json=_body())
-    assert response.status_code == 503
+    assert response.status_code == 200
+    assert response.headers["x-feature-source"] == "fallback"
+    assert response.json()["features"]["card_cnt_1m"]["status"] == "fallback"
     assert (
         registry.get_sample_value(
             "features_request_duration_seconds_count",
-            {"outcome": "error"},
+            {"outcome": "fallback"},
         )
         == 1
     )
@@ -156,22 +187,34 @@ async def test_redis_error_records_outcome_error() -> None:
     assert (
         registry.get_sample_value(
             "features_values_total",
-            {"feature": "card_cnt_1m", "status": "default"},
+            {"feature": "card_cnt_1m", "status": "fallback"},
         )
-        is None
+        == 1
     )
 
 
-async def test_redis_outage_on_read_is_503() -> None:
+async def test_both_stores_down_returns_defaults() -> None:
     app = _app(_RedisDown())
+    app.state.reader = _SnapshotReader(fail=True)
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
         response = await client.post("/v1/features", json=_body())
-    assert response.status_code == 503
-    assert response.json()["type"] == "upstream_unavailable"
-    assert response.json()["title"] == "redis unavailable"
-    assert response.json()["status"] == 503
-    assert "request_id" in response.json()
+    assert response.status_code == 200
+    assert response.headers["x-feature-source"] == "none"
+    statuses = {name: item["status"] for name, item in response.json()["features"].items()}
+    assert set(statuses.values()) == {"default"}
+
+
+async def test_response_error_is_internal() -> None:
+    app = _app(_Raise(ResponseError("WRONGTYPE")))
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        response = await client.post("/v1/features", json=_body())
+    assert response.status_code == 500
+    assert response.json()["type"] == "internal_error"
+    assert response.json()["status"] == 500
+    assert "x-feature-source" not in response.headers
+    assert app.state.breaker.state == "closed"
 
 
 async def test_request_log_carries_the_request_id(

@@ -11,6 +11,13 @@ filter. They are listed in this file. A breaking change adds `/v2/` and keeps
 `v1` for one release. During that release, responses on `v1` include a
 `Deprecation` header.
 
+## 2026-11-26 — Feature source header
+
+`POST /v1/features` returns `X-Feature-Source` on HTTP 200. `online` means Redis
+served the vector. `fallback` means the value is the last ClickHouse snapshot
+(or a catalog default when that entity has none). `none` means both stores
+failed and every returned feature is `default`. The body shape is unchanged.
+
 ## 2026-11-22 — Feature lookup by one entity
 
 `POST /v1/features` accepts `card_token`, `merchant_id`, or both. At least one

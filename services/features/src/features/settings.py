@@ -48,6 +48,11 @@ class Settings:
     offline_flush_interval_s: float = 1.0
     offline_backoff_s: float = 0.5
     offline_backoff_max_s: float = 10.0
+    # T_redis from ADR-023. The breaker is API-only.
+    redis_call_timeout_ms: int = 50
+    breaker_failures: int = 5
+    breaker_open_s: float = 1.0
+    breaker_close_after: int = 3
 
     def __post_init__(self) -> None:
         if self.n_partitions < 1:
@@ -70,6 +75,15 @@ class Settings:
             raise ValueError(msg)
         if self.offline_backoff_s <= 0 or self.offline_backoff_max_s < self.offline_backoff_s:
             msg = "offline backoff must be positive and max must cover the initial delay"
+            raise ValueError(msg)
+        if self.redis_call_timeout_ms < 1:
+            msg = "redis_call_timeout_ms must be positive"
+            raise ValueError(msg)
+        if self.breaker_failures < 1 or self.breaker_close_after < 1:
+            msg = "breaker_failures and breaker_close_after must be positive"
+            raise ValueError(msg)
+        if self.breaker_open_s <= 0:
+            msg = "breaker_open_s must be positive"
             raise ValueError(msg)
 
     @classmethod
@@ -103,4 +117,8 @@ class Settings:
             offline_flush_interval_s=float(os.environ.get("OFFLINE_FLUSH_INTERVAL_S", "1")),
             offline_backoff_s=float(os.environ.get("OFFLINE_BACKOFF_S", "0.5")),
             offline_backoff_max_s=float(os.environ.get("OFFLINE_BACKOFF_MAX_S", "10")),
+            redis_call_timeout_ms=int(os.environ.get("REDIS_CALL_TIMEOUT_MS", "50")),
+            breaker_failures=int(os.environ.get("BREAKER_FAILURES", "5")),
+            breaker_open_s=float(os.environ.get("BREAKER_OPEN_S", "1")),
+            breaker_close_after=int(os.environ.get("BREAKER_CLOSE_AFTER", "3")),
         )

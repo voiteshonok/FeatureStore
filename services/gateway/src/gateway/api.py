@@ -816,6 +816,21 @@ def _json_example(description: str, example: object) -> dict[str, Any]:
     }
 
 
+def _feature_ok(example: object) -> dict[str, Any]:
+    documented = _json_example("Feature vector.", example)
+    documented["headers"] = {
+        "X-Feature-Source": {
+            "description": (
+                "online when Redis served the vector, fallback when the snapshot did, "
+                "none when both stores failed."
+            ),
+            "schema": {"type": "string", "enum": ["online", "fallback", "none"]},
+            "example": "online",
+        }
+    }
+    return documented
+
+
 def _cookie_response(description: str, example: str) -> dict[str, Any]:
     return {
         "description": description,
@@ -876,7 +891,7 @@ def _contract_app() -> FastAPI:
         summary="Read features",
         description=FEATURES_DESCRIPTION,
         openapi_extra=SEC_EITHER,
-        responses={200: _json_example("Feature vector.", FEATURE_RESPONSE_EXAMPLE)},
+        responses={200: _feature_ok(FEATURE_RESPONSE_EXAMPLE)},
     )
     def post_features(
         body: Annotated[FeatureRequest, Body(openapi_examples=FEATURE_EXAMPLES)],

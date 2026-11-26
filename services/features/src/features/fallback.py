@@ -11,6 +11,8 @@ import clickhouse_connect
 from clickhouse_connect.driver.exceptions import DatabaseError
 
 from features.settings import Settings
+from features.windows import to_epoch_ms
+from schemas import FeatureRequest, FeatureSpec, FeatureStatus, FeatureValue
 from schemas.catalog import CATALOG, Entity
 
 _WINDOW = timedelta(hours=24)
@@ -110,6 +112,43 @@ class SnapshotReader:
                 features=_typed_features(entity, features),
             )
         return found
+
+
+def fallback_values(
+    request: FeatureRequest,
+    snapshots: dict[Entity, Snapshot | None],
+    now: datetime,
+) -> dict[str, FeatureValue]:
+    """Catalog vector for a fallback read. Key order matches ``serve()``."""
+    card = snapshots.get("card") if request.card_token else None
+    merchant = snapshots.get("merchant") if request.merchant_id else None
+    ordered: dict[str, FeatureValue] = {}
+    for spec in CATALOG:
+        if spec.agg == "geo_velocity":
+            if request.card_token is not None:
+                ordered[spec.name] = _catalog_default(spec)
+        elif spec.entity == "card":
+            if request.card_token is not None:
+                ordered[spec.name] = _from_snapshot(spec, card, now)
+        elif request.merchant_id is not None:
+            ordered[spec.name] = _from_snapshot(spec, merchant, now)
+    return ordered
+
+
+def _catalog_default(spec: FeatureSpec) -> FeatureValue:
+    return FeatureValue(value=spec.default, status=FeatureStatus.default)
+
+
+def _from_snapshot(spec: FeatureSpec, snapshot: Snapshot | None, now: datetime) -> FeatureValue:
+    if snapshot is None or spec.name not in snapshot.features:
+        return _catalog_default(spec)
+    age = max(0, to_epoch_ms(now) - to_epoch_ms(snapshot.ingest_time))
+    return FeatureValue(
+        value=snapshot.features[spec.name],
+        as_of=snapshot.ingest_time,
+        age_ms=age,
+        status=FeatureStatus.fallback,
+    )
 
 
 def _entity(raw: object) -> Entity | None:

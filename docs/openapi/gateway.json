@@ -387,6 +387,27 @@
         "responses": {
           "200": {
             "description": "Feature vector.",
+            "headers": {
+              "X-Feature-Source": {
+                "description": "online when Redis served the vector, fallback when the snapshot did, none when both stores failed.",
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "online",
+                    "fallback",
+                    "none"
+                  ]
+                },
+                "example": "online"
+              },
+              "X-Request-ID": {
+                "description": "Correlation id. Echoed from the request or generated when the header is empty.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "6f1c2a40-9b17-4e5a-8c31-0a6d4e8b7f22"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -415,15 +436,6 @@
                     }
                   }
                 }
-              }
-            },
-            "headers": {
-              "X-Request-ID": {
-                "description": "Correlation id. Echoed from the request or generated when the header is empty.",
-                "schema": {
-                  "type": "string"
-                },
-                "example": "6f1c2a40-9b17-4e5a-8c31-0a6d4e8b7f22"
               }
             }
           },

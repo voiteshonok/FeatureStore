@@ -263,6 +263,11 @@ services:
       CLICKHOUSE_DB: ${CLICKHOUSE_DB:-featurestore}
       CLICKHOUSE_READ_USER: svc_features_read
       CLICKHOUSE_READ_PASSWORD: ${SVC_FEATURES_READ_PASSWORD:?run make secret}
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "3"
     depends_on:
       clickhouse:
         condition: service_started

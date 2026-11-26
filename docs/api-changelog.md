@@ -11,6 +11,15 @@ filter. They are listed in this file. A breaking change adds `/v2/` and keeps
 `v1` for one release. During that release, responses on `v1` include a
 `Deprecation` header.
 
+## 2026-11-27 — Degradation journal (US-3.4)
+
+Non-fresh `POST /v1/features` responses are logged once per request on
+`features.degradation` (`degraded_response`) with `request_id`, `reason`,
+`component`, and `statuses`. When the gateway sends a UUID `X-Request-ID`, that
+id is reused in the response body and the journal. Prometheus counter
+`features_degraded_responses_total{reason}` and alert `FeaturesFallbackActive`
+cover Redis-driven fallback. Body shape is unchanged.
+
 ## 2026-11-26 — Feature source header
 
 `POST /v1/features` returns `X-Feature-Source` on HTTP 200. `online` means Redis

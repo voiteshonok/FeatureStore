@@ -9,7 +9,7 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Annotated, Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import uvicorn
 from aiokafka.admin import AIOKafkaAdminClient
@@ -50,6 +50,7 @@ from schemas import (
     FeatureRequest,
     FeatureResponse,
     FeatureSpec,
+    FeatureStatus,
     FeatureValue,
     mask_pans,
 )
@@ -65,7 +66,26 @@ _FEATURE_SOURCE = {
     "schema": {"type": "string", "enum": ["online", "fallback", "none"]},
     "example": "online",
 }
-_LOG_FIELDS = ("request_id", "card_token", "merchant_id", "ts", "latency_ms")
+_LOG_FIELDS = (
+    "request_id",
+    "card_token",
+    "merchant_id",
+    "ts",
+    "latency_ms",
+    "reason",
+    "component",
+    "statuses",
+)
+_REASON_COMPONENT = {
+    "redis_breaker_open": "redis",
+    "redis_timeout": "redis",
+    "redis_connection": "redis",
+    "store_uninitialized": "redis",
+    "writer_lag": "features-worker",
+    "no_data": "none",
+    "clickhouse_unavailable": "clickhouse",
+    "both_stores_down": "none",
+}
 _CATALOG_VERSION = 1
 
 _UPSERT_DEFINITION = """
@@ -137,9 +157,7 @@ class JsonFormatter(logging.Formatter):
         return json.dumps(payload, ensure_ascii=False)
 
 
-def configure_logging() -> None:
-    """Attach the JSON formatter and the PAN filter once."""
-    logger = logging.getLogger("features")
+def _configure_logger(logger: logging.Logger) -> None:
     if any(isinstance(handler.formatter, JsonFormatter) for handler in logger.handlers):
         return
     handler = logging.StreamHandler()
@@ -148,6 +166,12 @@ def configure_logging() -> None:
     logger.addHandler(handler)
     logger.setLevel(logging.INFO)
     logger.propagate = False
+
+
+def configure_logging() -> None:
+    """Attach the JSON formatter and the PAN filter once."""
+    _configure_logger(logging.getLogger("features"))
+    _configure_logger(logging.getLogger("features.degradation"))
 
 
 def _millis(value: timedelta | None) -> int | None:
@@ -290,6 +314,60 @@ def _log_request(body: FeatureRequest, request_id: object, started: float) -> No
     )
 
 
+def _request_uuid(request: Request) -> UUID:
+    raw = getattr(request.state, "request_id", None)
+    if isinstance(raw, str):
+        try:
+            return UUID(raw)
+        except ValueError:
+            pass
+    return uuid4()
+
+
+def _component_for(reason: str) -> str:
+    return _REASON_COMPONENT.get(reason, "none")
+
+
+def _status_counts(features: Mapping[str, FeatureValue]) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for value in features.values():
+        key = value.status.value
+        counts[key] = counts.get(key, 0) + 1
+    return counts
+
+
+def _online_reason(features: Mapping[str, FeatureValue]) -> str | None:
+    statuses = [value.status for value in features.values()]
+    if not statuses or all(status is FeatureStatus.fresh for status in statuses):
+        return None
+    if any(status is FeatureStatus.stale for status in statuses):
+        return "writer_lag"
+    return "no_data"
+
+
+def _degradation_reason(
+    outcome: str,
+    request: Request,
+    features: Mapping[str, FeatureValue],
+) -> str | None:
+    if outcome == "ok":
+        return _online_reason(features)
+    reason = getattr(request.state, "feature_reason", None)
+    return reason if isinstance(reason, str) else None
+
+
+def _log_degraded(request_id: UUID, reason: str, features: Mapping[str, FeatureValue]) -> None:
+    logging.getLogger("features.degradation").info(
+        "degraded_response",
+        extra={
+            "request_id": str(request_id),
+            "reason": reason,
+            "component": _component_for(reason),
+            "statuses": _status_counts(features),
+        },
+    )
+
+
 @asynccontextmanager
 async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings: Settings = app.state.settings
@@ -424,7 +502,7 @@ def create_app(
         response: Response,
     ) -> FeatureResponse:
         started = time.perf_counter()
-        request_id = uuid4()
+        request_id = _request_uuid(request)
         metrics: ApiMetrics = request.app.state.metrics
         breaker: CircuitBreaker = request.app.state.breaker
         settings: Settings = request.app.state.settings
@@ -480,6 +558,10 @@ def create_app(
             metrics.values.labels(feature=name, status=value.status.value).inc()
         _observe(metrics, outcome, started)
         _log_request(body, request_id, started)
+        degraded = _degradation_reason(outcome, request, features)
+        if degraded is not None:
+            metrics.degraded_responses.labels(reason=degraded).inc()
+            _log_degraded(request_id, degraded, features)
         return FeatureResponse(request_id=request_id, features=features)
 
     if include_test_routes:

@@ -62,6 +62,12 @@ class ApiMetrics:
             labelnames=("feature", "status"),
             registry=registry,
         )
+        self.degraded_responses = Counter(
+            "features_degraded_responses_total",
+            "Feature responses that were not fully fresh.",
+            labelnames=("reason",),
+            registry=registry,
+        )
 
 
 class WorkerMetrics:

@@ -259,7 +259,13 @@ services:
       N_PARTITIONS: "4"
       METRICS_PORT: "9000"
       FEATURES_API_WORKERS: ${FEATURES_API_WORKERS:-4}  # 8 did not improve 200 RPS p99
+      CLICKHOUSE_URL: http://clickhouse:8123
+      CLICKHOUSE_DB: ${CLICKHOUSE_DB:-featurestore}
+      CLICKHOUSE_READ_USER: svc_features_read
+      CLICKHOUSE_READ_PASSWORD: ${SVC_FEATURES_READ_PASSWORD:?run make secret}
     depends_on:
+      clickhouse:
+        condition: service_started
       kafka:
         condition: service_healthy
       redis:

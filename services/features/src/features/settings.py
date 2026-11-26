@@ -11,6 +11,8 @@ _DEFAULT_CLICKHOUSE_URL = "http://localhost:8123"
 _DEFAULT_CLICKHOUSE_USER = "svc_offline"
 _DEFAULT_CLICKHOUSE_PASSWORD = "svc_offline_dev"  # noqa: S105
 _DEFAULT_CLICKHOUSE_DB = "featurestore"
+_DEFAULT_CLICKHOUSE_READ_USER = "svc_features_read"
+_DEFAULT_CLICKHOUSE_READ_PASSWORD = "svc_features_read_dev"  # noqa: S105
 
 
 @dataclass(frozen=True)
@@ -40,6 +42,8 @@ class Settings:
     clickhouse_user: str = _DEFAULT_CLICKHOUSE_USER
     clickhouse_password: str = _DEFAULT_CLICKHOUSE_PASSWORD
     clickhouse_db: str = _DEFAULT_CLICKHOUSE_DB
+    clickhouse_read_user: str = _DEFAULT_CLICKHOUSE_READ_USER
+    clickhouse_read_password: str = _DEFAULT_CLICKHOUSE_READ_PASSWORD
     offline_batch_rows: int = 5000
     offline_flush_interval_s: float = 1.0
     offline_backoff_s: float = 0.5
@@ -87,6 +91,14 @@ class Settings:
                 os.environ.get("SVC_OFFLINE_PASSWORD", _DEFAULT_CLICKHOUSE_PASSWORD),
             ),
             clickhouse_db=os.environ.get("CLICKHOUSE_DB", _DEFAULT_CLICKHOUSE_DB),
+            clickhouse_read_user=os.environ.get(
+                "CLICKHOUSE_READ_USER",
+                _DEFAULT_CLICKHOUSE_READ_USER,
+            ),
+            clickhouse_read_password=os.environ.get(
+                "CLICKHOUSE_READ_PASSWORD",
+                os.environ.get("SVC_FEATURES_READ_PASSWORD", _DEFAULT_CLICKHOUSE_READ_PASSWORD),
+            ),
             offline_batch_rows=int(os.environ.get("OFFLINE_BATCH_ROWS", "5000")),
             offline_flush_interval_s=float(os.environ.get("OFFLINE_FLUSH_INTERVAL_S", "1")),
             offline_backoff_s=float(os.environ.get("OFFLINE_BACKOFF_S", "0.5")),

@@ -208,3 +208,62 @@ async def test_collector_prometheus_down_nulls_lag() -> None:
         assert by_name["features-worker"].status == "unknown"
     finally:
         await collector.aclose()
+
+
+async def test_collector_emits_fallback_when_features_ready_says_so() -> None:
+    """features-api mode=fallback + redis down + clickhouse ok → stream fallback (T5.9)."""
+    settings = make_settings()
+    hub = SystemHub()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/ready"):
+            host = request.url.host
+            if host == "features.test":
+                return httpx.Response(
+                    200,
+                    json={
+                        "status": "ready",
+                        "mode": "fallback",
+                        "redis": "down",
+                        "clickhouse": "ok",
+                        "postgres": "ok",
+                    },
+                )
+            if host == "detection.test":
+                return httpx.Response(
+                    200,
+                    json={"status": "ready", "kafka": "ok", "postgres": "ok"},
+                )
+            if host == "ingestion.test":
+                return httpx.Response(
+                    200,
+                    json={"status": "ready", "kafka": "ok", "postgres": "ok"},
+                )
+        if "/api/v1/query" in str(request.url):
+            return httpx.Response(
+                200,
+                json={"status": "success", "data": {"result": [{"value": [0, "1"]}]}},
+            )
+        return httpx.Response(404)
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    collector = SystemCollector(
+        hub,
+        ingestion_url=settings.ingestion_url,
+        features_url=settings.features_url,
+        detection_url=settings.detection_url,
+        prometheus_url=settings.prometheus_url,
+        probe_client=client,
+        pool=None,
+    )
+    try:
+        await collector.tick_prom()
+        event = await collector.tick_ready()
+        assert event.mode == "fallback"
+        by_name = {item.name: item for item in event.components}
+        assert by_name["Redis"].status == "down"
+        assert by_name["ClickHouse"].status == "up"
+        assert by_name["features-api"].status == "up"
+        assert by_name["Kafka"].status == "up"
+    finally:
+        await collector.aclose()

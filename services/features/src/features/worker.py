@@ -120,6 +120,13 @@ def _is_retryable(exc: Exception) -> bool:
     return type(exc).__module__.startswith("aiokafka")
 
 
+def _is_redis_outage(exc: Exception) -> bool:
+    """True when recovery should wait on Redis PING (not Kafka producer blips)."""
+    if isinstance(exc, ResponseError):
+        return False
+    return isinstance(exc, RedisError)
+
+
 def _exc_info(exc: Exception) -> tuple[type[Exception], Exception, Any]:
     return (type(exc), exc, exc.__traceback__)
 
@@ -307,6 +314,9 @@ class OnlineWriter:
         self._heartbeat_sha: str | None = None
         self._closed = False
         self._store_halted = False
+        self._consumer_paused = False
+        self._held: ConsumerRecord | None = None
+        self._pause_generation = 0
 
     @classmethod
     async def connect(cls, settings: Settings) -> "OnlineWriter":
@@ -323,6 +333,7 @@ class OnlineWriter:
             enable_auto_commit=False,
             auto_offset_reset="earliest",
             client_id="features-online-writer",
+            max_poll_interval_ms=settings.max_poll_interval_ms,
         )
         producer = AIOKafkaProducer(
             bootstrap_servers=settings.kafka_bootstrap,
@@ -362,10 +373,14 @@ class OnlineWriter:
             group.create_task(self.consume(), name="features-consume")
 
     async def consume(self) -> None:
-        """Load the script, then apply each record before reading the next."""
+        """Poll with getmany, apply each record, keep polling during Redis pauses."""
         await self._load_with_retry()
-        async for record in self.consumer:
-            await self.handle(record)
+        idle_ms = max(1, int(self.settings.redis_backoff_s * 1000))
+        while True:
+            batches = await self.consumer.getmany(timeout_ms=idle_ms, max_records=1)
+            for records in batches.values():
+                for record in records:
+                    await self.handle(record)
 
     async def handle(self, record: ConsumerRecord) -> None:
         """Apply one record, publish when the state changed, then commit."""
@@ -386,7 +401,6 @@ class OnlineWriter:
             await self._commit(record, event_id)
             return
 
-        backoff = self.settings.redis_backoff_s
         seen: Outcome | None = None
         logged = False
         while True:
@@ -394,8 +408,8 @@ class OnlineWriter:
                 outcome = await self._apply(event, record)
                 if outcome == "uninitialized":
                     await self._enter_store_halt()
-                    await self.sleep(backoff)
-                    backoff = min(backoff * 2, self.settings.redis_backoff_max_s)
+                    if not await self._pause_poll_until(self._store_ready, record):
+                        return
                     continue
                 if self._store_halted:
                     await self._clear_store_halt()
@@ -430,8 +444,9 @@ class OnlineWriter:
                     level=logging.WARNING,
                     exc=pending,
                 )
-                await self.sleep(backoff)
-                backoff = min(backoff * 2, self.settings.redis_backoff_max_s)
+                ready = self._redis_ready if _is_redis_outage(pending) else self._always_ready
+                if not await self._pause_poll_until(ready, record):
+                    return
                 continue
             if seen is None:
                 msg = "apply finished without an outcome"
@@ -447,6 +462,84 @@ class OnlineWriter:
                 logged = True
             await self._commit(record, str(event.event_id))
             return
+
+    def discard_held_on_revoke(self) -> None:
+        """Drop an in-flight held record after a rebalance (F4 / T5.8)."""
+        if self._held is not None:
+            logging.getLogger("features").warning(
+                "discarded held record on revoke",
+                extra={
+                    "partition": self._held.partition,
+                    "offset": self._held.offset,
+                },
+            )
+            self._held = None
+        self._pause_generation += 1
+        if self._consumer_paused:
+            self._leave_consumer_pause()
+
+    async def _always_ready(self) -> bool:
+        return True
+
+    async def _redis_ready(self) -> bool:
+        try:
+            await _await(self.redis.ping())
+        except Exception:
+            return False
+        return True
+
+    async def _store_ready(self) -> bool:
+        try:
+            return int(await _await(self.redis.exists(meta_key()))) > 0
+        except Exception:
+            return False
+
+    def _raw_assignment(self) -> list[TopicPartition]:
+        return [tp for tp in self.consumer.assignment() if tp.topic == self.settings.raw_topic]
+
+    def _enter_consumer_pause(self) -> None:
+        assignment = self._raw_assignment()
+        if assignment:
+            self.consumer.pause(*assignment)
+        self._consumer_paused = True
+        self.metrics.paused.set(1)
+        logging.getLogger("features").warning("consumer paused")
+
+    def _leave_consumer_pause(self) -> None:
+        assignment = self._raw_assignment()
+        if assignment:
+            self.consumer.resume(*assignment)
+        self._consumer_paused = False
+        self.metrics.paused.set(0)
+        logging.getLogger("features").info("consumer resumed")
+
+    async def _pause_poll_until(
+        self,
+        ready: Callable[[], Awaitable[bool]],
+        record: ConsumerRecord,
+    ) -> bool:
+        """Pause, poll with getmany until ``ready``, then resume.
+
+        Returns False when a rebalance discarded the held record.
+        """
+        generation = self._pause_generation
+        self._held = record
+        if not self._consumer_paused:
+            self._enter_consumer_pause()
+        backoff = self.settings.redis_backoff_s
+        while True:
+            if self._pause_generation != generation or self._held is None:
+                return False
+            timeout_ms = max(1, int(backoff * 1000))
+            await self.consumer.getmany(timeout_ms=timeout_ms, max_records=1)
+            if self._pause_generation != generation or self._held is None:
+                return False
+            if await ready():
+                self._held = None
+                if self._consumer_paused:
+                    self._leave_consumer_pause()
+                return True
+            backoff = min(backoff * 2, self.settings.redis_backoff_max_s)
 
     async def seek_from_watermarks(self, assigned: Collection[TopicPartition]) -> None:
         """Seek each owned partition to one past the Redis watermark.
@@ -521,7 +614,7 @@ class OnlineWriter:
 
     async def heartbeat_once(self) -> None:
         """Set ``as_of_ms`` to now on caught-up partitions when ``fs:meta`` exists."""
-        if self._store_halted:
+        if self._store_halted or self._consumer_paused:
             return
         assignment = [
             tp for tp in self.consumer.assignment() if tp.topic == self.settings.raw_topic
@@ -708,7 +801,9 @@ class WatermarkSeek(ConsumerRebalanceListener):  # type: ignore[misc]
         self._writer = writer
 
     async def on_partitions_revoked(self, revoked: object) -> None:
-        """Offsets are committed per record. Nothing to flush on revoke."""
+        """Drop any held record; offsets are committed per record (F4 / T5.8)."""
+        _ = revoked
+        self._writer.discard_held_on_revoke()
 
     async def on_partitions_assigned(self, assigned: set[TopicPartition]) -> None:
         """Seek before the first fetch. Redis errors stay inside the retry loop."""

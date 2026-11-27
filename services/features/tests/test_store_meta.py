@@ -208,21 +208,49 @@ async def test_flushall_halts_apply_and_skips_heartbeat() -> None:
         == "uninitialized"
     )
     assert await redis.exists(watermark_key(0)) == 0
+
+    class _Consumer:
+        def __init__(self) -> None:
+            self.paused: list[object] = []
+            self.getmany_calls = 0
+
+        def assignment(self) -> set[object]:
+            tp = MagicMock()
+            tp.topic = "transactions.raw"
+            tp.partition = 0
+            return {tp}
+
+        def pause(self, *parts: object) -> None:
+            self.paused.extend(parts)
+
+        def resume(self, *parts: object) -> None:
+            _ = parts
+
+        async def getmany(
+            self, *, timeout_ms: int = 0, max_records: int = 0
+        ) -> dict[object, list[object]]:
+            _ = (timeout_ms, max_records)
+            self.getmany_calls += 1
+            await _stop_on_halt(timeout_ms / 1000)
+            return {}
+
+        async def end_offsets(self, assignment: object) -> dict[object, int]:
+            return {tp: 0 for tp in assignment}  # type: ignore[union-attr]
+
+        async def position(self, tp: object) -> int:
+            _ = tp
+            return 0
+
+    consumer = _Consumer()
     writer = OnlineWriter(
         Settings(metrics_port=0),
         redis,
-        consumer=MagicMock(),
+        consumer=consumer,  # type: ignore[arg-type]
         producer=MagicMock(),
         now_ms=lambda: to_epoch_ms(BASE),
         sleep=_stop_on_halt,
         metrics=worker_metrics(CollectorRegistry()),
     )
-    tp = MagicMock()
-    tp.topic = "transactions.raw"
-    tp.partition = 0
-    writer.consumer.assignment = MagicMock(return_value={tp})
-    writer.consumer.end_offsets = AsyncMock(return_value={tp: 0})
-    writer.consumer.position = AsyncMock(return_value=0)
     await writer.heartbeat_once()
     assert await redis.exists(watermark_key(0)) == 0
     record = MagicMock()
@@ -234,3 +262,5 @@ async def test_flushall_halts_apply_and_skips_heartbeat() -> None:
         await writer.handle(record)
     assert writer._store_halted is True
     assert writer.counters.applied == 0
+    assert consumer.getmany_calls >= 1
+    assert consumer.paused

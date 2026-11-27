@@ -25,6 +25,10 @@ class Settings:
     partition count of ``transactions.raw`` the API checks at startup.
     ``metrics_port`` serves Prometheus; 0 leaves the server off (ADR-014).
     Offline-writer fields (ADR-018) are ignored by the online writer and API.
+
+    ``max_poll_interval_ms`` matches aiokafka's default (300_000). Raising it to
+    “days” to survive Redis/ClickHouse outages is rejected — that hides real
+    hangs; writers pause the assignment and keep polling instead (T5.8).
     """
 
     kafka_bootstrap: str = _DEFAULT_BOOTSTRAP
@@ -37,6 +41,7 @@ class Settings:
     heartbeat_interval_s: float = 1.0
     redis_backoff_s: float = 0.5
     redis_backoff_max_s: float = 5.0
+    max_poll_interval_ms: int = 300_000
     metrics_port: int = 9000
     clickhouse_url: str = _DEFAULT_CLICKHOUSE_URL
     clickhouse_user: str = _DEFAULT_CLICKHOUSE_USER
@@ -63,6 +68,9 @@ class Settings:
             raise ValueError(msg)
         if self.redis_backoff_s <= 0 or self.redis_backoff_max_s < self.redis_backoff_s:
             msg = "redis backoff must be positive and max must cover the initial delay"
+            raise ValueError(msg)
+        if self.max_poll_interval_ms < 1:
+            msg = "max_poll_interval_ms must be positive"
             raise ValueError(msg)
         if not 0 <= self.metrics_port <= 65535:
             msg = "metrics_port must be in 0..65535"
@@ -97,6 +105,7 @@ class Settings:
             heartbeat_interval_s=float(os.environ.get("HEARTBEAT_INTERVAL_S", "1")),
             redis_backoff_s=float(os.environ.get("REDIS_BACKOFF_S", "0.5")),
             redis_backoff_max_s=float(os.environ.get("REDIS_BACKOFF_MAX_S", "5")),
+            max_poll_interval_ms=int(os.environ.get("KAFKA_MAX_POLL_INTERVAL_MS", "300000")),
             metrics_port=int(os.environ.get("METRICS_PORT", "9000")),
             clickhouse_url=os.environ.get("CLICKHOUSE_URL", _DEFAULT_CLICKHOUSE_URL),
             clickhouse_user=os.environ.get("CLICKHOUSE_USER", _DEFAULT_CLICKHOUSE_USER),

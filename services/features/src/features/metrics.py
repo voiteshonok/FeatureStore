@@ -108,6 +108,11 @@ class WorkerMetrics:
             "1 when fs:meta is missing and the online writer must not apply.",
             registry=registry,
         )
+        self.paused = Gauge(
+            "features_worker_paused",
+            "1 when the online consumer is paused waiting on Redis (T5.8).",
+            registry=registry,
+        )
 
 
 def api_metrics(registry: CollectorRegistry | None = None) -> ApiMetrics:
@@ -157,6 +162,11 @@ class OfflineMetrics:
             "offline_records_total",
             "Records handled by the offline writer.",
             labelnames=("outcome",),
+            registry=registry,
+        )
+        self.paused = Gauge(
+            "features_offline_paused",
+            "1 when the offline consumer is paused waiting on ClickHouse (T5.8).",
             registry=registry,
         )
 

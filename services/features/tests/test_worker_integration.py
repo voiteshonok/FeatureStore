@@ -28,7 +28,7 @@ from features.windows import (
     stream_specs,
     to_epoch_ms,
 )
-from features.worker import serve
+from features.worker import WatermarkSeek, serve
 from schemas import FeatureSnapshot, TransactionEvent, partition_for
 
 pytestmark = pytest.mark.integration
@@ -391,6 +391,96 @@ async def _wait_offset(redis: Redis, partition: int, offset: int) -> None:
         await asyncio.sleep(0.2)
     msg = f"watermark on partition {partition} did not reach {offset}"
     raise TimeoutError(msg)
+
+
+_PAUSE_TOPIC = "transactions.poll-pause"
+_PAUSE_GROUP = "online-writer-poll-pause"
+_PAUSE_CARD = "poll-pause-card"
+_PAUSE_N = 5
+
+
+async def test_worker_survives_redis_pause_beyond_max_poll(
+    kafka: object,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """max_poll_interval_ms=10s, Redis paused 30s → no revoke, exactly-once apply (T5.8)."""
+    bootstrap = kafka.bootstrap  # type: ignore[attr-defined]
+    await asyncio.to_thread(_ensure_topic, bootstrap, _PAUSE_TOPIC, 1)
+    revokes_after_pause = {"n": 0}
+    watching = {"on": False}
+
+    class TrackingSeek(WatermarkSeek):
+        async def on_partitions_revoked(self, revoked: object) -> None:
+            # Ignore empty pre-assign callbacks; count only mid-outage revokes.
+            if watching["on"] and revoked:
+                revokes_after_pause["n"] += 1
+            await super().on_partitions_revoked(revoked)
+
+    monkeypatch.setattr("features.worker.WatermarkSeek", TrackingSeek)
+    await asyncio.to_thread(_ensure_topic, bootstrap, "features.updates.poll-pause", 1)
+    with RedisContainer(REDIS_IMAGE) as container:
+        host = container.get_container_host_ip()
+        port = container.get_exposed_port(6379)
+        redis_url = f"redis://{host}:{port}/0"
+        settings = Settings(
+            kafka_bootstrap=bootstrap,
+            redis_url=redis_url,
+            raw_topic=_PAUSE_TOPIC,
+            updates_topic="features.updates.poll-pause",
+            group_id=_PAUSE_GROUP,
+            max_poll_interval_ms=10_000,
+            redis_backoff_s=0.2,
+            redis_backoff_max_s=1.0,
+            metrics_port=0,
+            n_partitions=1,
+        )
+        base = _minute_start()
+        redis = Redis.from_url(redis_url, decode_responses=True)
+        task: asyncio.Task[None] | None = None
+        try:
+            warm = [
+                make_event(
+                    card_token=_PAUSE_CARD,
+                    payment_id=f"pay-warm-{index}",
+                    amount_minor=100 + index,
+                    event_time=base + timedelta(seconds=index),
+                    ingest_time=base + timedelta(seconds=index),
+                )
+                for index in range(2)
+            ]
+            await _produce_one(bootstrap, _PAUSE_TOPIC, warm)
+            task = asyncio.create_task(serve(settings))
+            await _wait_offset(redis, 0, 1)
+
+            watching["on"] = True
+            container.get_wrapped_container().pause()
+            held = [
+                make_event(
+                    card_token=_PAUSE_CARD,
+                    payment_id=f"pay-held-{index}",
+                    amount_minor=200 + index,
+                    event_time=base + timedelta(seconds=10 + index),
+                    ingest_time=base + timedelta(seconds=10 + index),
+                )
+                for index in range(_PAUSE_N)
+            ]
+            await _produce_one(bootstrap, _PAUSE_TOPIC, held)
+            await asyncio.sleep(30)
+            assert revokes_after_pause["n"] == 0
+            container.get_wrapped_container().unpause()
+            await _wait_offset(redis, 0, 1 + _PAUSE_N)
+            query_ms = to_epoch_ms(base + timedelta(seconds=10 + _PAUSE_N))
+            features = await card_stream_features(redis, _PAUSE_CARD, query_ms)
+            assert features["card_cnt_1m"] == 2 + _PAUSE_N
+            assert revokes_after_pause["n"] == 0
+        finally:
+            watching["on"] = False
+            if task is not None and not task.done():
+                await _stop(task)
+            wrapped = container.get_wrapped_container()
+            if wrapped.status == "paused":
+                wrapped.unpause()
+            await redis.aclose()
 
 
 async def test_worker_rewinds_to_the_redis_watermark(kafka: object) -> None:

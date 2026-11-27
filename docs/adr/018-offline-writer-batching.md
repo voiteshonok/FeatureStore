@@ -22,9 +22,11 @@ offsets when a flush partially succeeds.
   highest offset+1 per `(topic, partition)` in the buffer. Nothing is committed
   before a successful insert. A crash between insert and commit redelivers;
   `ReplacingMergeTree` collapses duplicates (ADR-004).
-- On ClickHouse failure the buffer is kept, insert is retried with exponential
-  backoff from 0.5 s to 10 s, and `getmany` does not run until the flush
-  succeeds. Memory is capped at one batch; lag accumulates in Kafka.
+- On ClickHouse failure the buffer is kept, the consumer assignment is paused,
+  and insert is retried with exponential backoff from 0.5 s to 10 s. While
+  paused the writer still calls `getmany` (empty fetches count as polls) so
+  `max_poll_interval_ms` cannot eject the group (T5.8). Memory is capped at one
+  batch; lag accumulates in Kafka.
 - Invalid payloads are skipped with a log and counter, matching the
   online-writer; their offsets still advance on the next successful flush.
 - Metrics (ADR-014 patterns): `offline_rows_written_total{table}`,
@@ -42,6 +44,8 @@ offsets when a flush partially succeeds.
 ## Consequences
 
 - ClickHouse outages do not affect Redis freshness (ADR-001).
+- Long ClickHouse outages no longer risk a Kafka rebalance from a starved poll
+  loop; `features_offline_paused` is 1 while the assignment is paused (T5.8).
 - Exact counts use `FINAL` or `argMax`; raw row counts may briefly include
   redeliveries until merges run.
 - Acceptance targets (p95 offline lag, partition lag in Prometheus) are measured

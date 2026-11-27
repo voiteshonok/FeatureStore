@@ -52,6 +52,14 @@ class Record:
         self.topic = topic
 
 
+async def _noop_sleep(_seconds: float) -> None:
+    return None
+
+
+async def _stop_sleep(_seconds: float) -> None:
+    raise StopLoop
+
+
 class FakeConsumer:
     def __init__(
         self,
@@ -59,6 +67,8 @@ class FakeConsumer:
         assignment: set[Partition] | None = None,
         positions: dict[Partition, int] | None = None,
         ends: dict[Partition, int] | None = None,
+        sleep: object = _noop_sleep,
+        batches: list[dict[Partition, list[Record]]] | None = None,
     ) -> None:
         self._assignment = assignment or set()
         self.positions = positions or {}
@@ -67,6 +77,13 @@ class FakeConsumer:
         self.commit_failures = 0
         self.committed_offsets: dict[object, int | None] = {}
         self.seeks: list[tuple[object, int]] = []
+        self._sleep = sleep
+        self._batches = list(batches or [])
+        self.paused: set[Partition] = set()
+        self.pause_calls = 0
+        self.resume_calls = 0
+        self.getmany_calls: list[int] = []
+        self.revoked = False
 
     def assignment(self) -> set[Partition]:
         return self._assignment
@@ -88,6 +105,24 @@ class FakeConsumer:
 
     def seek(self, tp: object, offset: int) -> None:
         self.seeks.append((tp, offset))
+
+    def pause(self, *partitions: Partition) -> None:
+        self.pause_calls += 1
+        self.paused.update(partitions)
+
+    def resume(self, *partitions: Partition) -> None:
+        self.resume_calls += 1
+        self.paused.difference_update(partitions)
+
+    async def getmany(
+        self, *, timeout_ms: int = 0, max_records: int = 0
+    ) -> dict[Partition, list[Record]]:
+        _ = max_records
+        self.getmany_calls.append(timeout_ms)
+        if self.paused or not self._batches:
+            await self._sleep(timeout_ms / 1000)  # type: ignore[operator]
+            return {}
+        return self._batches.pop(0)
 
 
 class FakeProducer:
@@ -129,6 +164,11 @@ class FlakyRedis:
     def __getattr__(self, name: str) -> object:
         return getattr(self.inner, name)
 
+    async def ping(self) -> bool:
+        if self.failures and not self.noscript:
+            raise RedisConnectionError("down")
+        return bool(await self.inner.ping())
+
     async def evalsha(self, *args: object, **kwargs: object) -> object:
         self.calls += 1
         if self.failures:
@@ -139,14 +179,6 @@ class FlakyRedis:
         return await self.inner.evalsha(*args, **kwargs)
 
 
-async def _noop_sleep(_seconds: float) -> None:
-    return None
-
-
-async def _stop_sleep(_seconds: float) -> None:
-    raise StopLoop
-
-
 def _writer(
     redis: object,
     consumer: FakeConsumer | None = None,
@@ -155,10 +187,14 @@ def _writer(
     sleep: object = _noop_sleep,
     metrics: WorkerMetrics | None = None,
 ) -> OnlineWriter:
+    if consumer is None:
+        consumer = FakeConsumer(sleep=sleep)
+    else:
+        consumer._sleep = sleep
     return OnlineWriter(
         Settings(),
         redis,  # type: ignore[arg-type]
-        consumer or FakeConsumer(),  # type: ignore[arg-type]
+        consumer,  # type: ignore[arg-type]
         producer or FakeProducer(),  # type: ignore[arg-type]
         now_ms=lambda: NOW,
         sleep=sleep,  # type: ignore[arg-type]
@@ -175,10 +211,12 @@ def test_from_env_reads_broker_redis_and_heartbeat(monkeypatch: pytest.MonkeyPat
     monkeypatch.setenv("KAFKA_BOOTSTRAP", "kafka:9092")
     monkeypatch.setenv("REDIS_URL", "redis://redis:6379/1")
     monkeypatch.setenv("HEARTBEAT_INTERVAL_S", "2")
+    monkeypatch.setenv("KAFKA_MAX_POLL_INTERVAL_MS", "10000")
     settings = Settings.from_env()
     assert settings.kafka_bootstrap == "kafka:9092"
     assert settings.redis_url == "redis://redis:6379/1"
     assert settings.heartbeat_interval_s == 2.0
+    assert settings.max_poll_interval_ms == 10_000
     assert settings.group_id == "online-writer"
     assert settings.raw_topic == "transactions.raw"
     assert settings.updates_topic == "features.updates"
@@ -534,3 +572,92 @@ async def test_watermark_seek_retries_redis_then_seeks() -> None:
     assert slept == [0.5]
     assert consumer.seeks == [(tp, 7)]
     assert _rewind_total(metrics) == 3.0
+
+
+class GateRedis:
+    """Redis that stays down until ``open`` is set (T5.8 pause/poll)."""
+
+    def __init__(self, inner: FakeAsyncRedis) -> None:
+        self.inner = inner
+        self.open = False
+
+    def __getattr__(self, name: str) -> object:
+        return getattr(self.inner, name)
+
+    async def ping(self) -> bool:
+        if not self.open:
+            raise RedisConnectionError("down")
+        return bool(await self.inner.ping())
+
+    async def evalsha(self, *args: object, **kwargs: object) -> object:
+        if not self.open:
+            raise RedisConnectionError("down")
+        return await self.inner.evalsha(*args, **kwargs)
+
+
+async def test_redis_outage_pauses_polls_then_applies_once() -> None:
+    inner = FakeAsyncRedis(decode_responses=True)
+    await seed_store_meta(inner)
+    redis = GateRedis(inner)
+    registry = CollectorRegistry()
+    tp = Partition(TOPIC, 0)
+    consumer = FakeConsumer(assignment={tp})
+    polls = 0
+
+    async def sleep(_seconds: float) -> None:
+        nonlocal polls
+        polls += 1
+        if polls >= 3:
+            redis.open = True
+
+    writer = _writer(redis, consumer, sleep=sleep, metrics=worker_metrics(registry))
+    await writer.handle(Record(make_event().to_bytes(), offset=1))  # type: ignore[arg-type]
+
+    assert polls >= 3
+    assert consumer.pause_calls >= 1
+    assert consumer.resume_calls >= 1
+    assert len(consumer.getmany_calls) >= 3
+    assert writer.counters.applied == 1
+    assert len(consumer.commits) == 1
+    assert registry.get_sample_value("features_worker_paused") == 0
+
+
+async def test_revoke_discards_held_record_during_pause() -> None:
+    inner = FakeAsyncRedis(decode_responses=True)
+    await seed_store_meta(inner)
+    redis = GateRedis(inner)
+    tp = Partition(TOPIC, 0)
+    consumer = FakeConsumer(assignment={tp})
+
+    async def sleep(_seconds: float) -> None:
+        writer.discard_held_on_revoke()
+
+    writer = _writer(redis, consumer, sleep=sleep)
+    await writer.handle(Record(make_event().to_bytes(), offset=2))  # type: ignore[arg-type]
+
+    assert writer.counters.applied == 0
+    assert writer._held is None
+    assert consumer.commits == []
+
+
+async def test_consume_getmany_processes_queued_record() -> None:
+    redis = FakeAsyncRedis(decode_responses=True)
+    await seed_store_meta(redis)
+    tp = Partition(TOPIC, 0)
+    event = make_event()
+    consumer = FakeConsumer(
+        assignment={tp},
+        batches=[{tp: [Record(event.to_bytes(), offset=4)]}],
+    )
+    writer = _writer(redis, consumer)
+
+    async def stop_after_idle(_seconds: float) -> None:
+        raise StopLoop
+
+    writer.sleep = stop_after_idle
+    consumer._sleep = stop_after_idle
+    with pytest.raises(StopLoop):
+        await writer.consume()
+
+    assert writer.counters.applied == 1
+    assert len(consumer.commits) == 1

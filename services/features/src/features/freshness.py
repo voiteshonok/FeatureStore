@@ -11,12 +11,17 @@ from features.windows import (
     card_stream_features,
     geo_key,
     merchant_stream_features,
+    meta_key,
     parse_geo,
     stream_specs,
     to_epoch_ms,
     watermark_key,
 )
 from schemas import CATALOG, FeatureRequest, FeatureSpec, FeatureStatus, FeatureValue, partition_for
+
+
+class StoreUninitialized(Exception):
+    """Online Redis store has no ``fs:meta`` marker (T5.7)."""
 
 
 def from_epoch_ms(epoch_ms: int) -> datetime:
@@ -51,14 +56,18 @@ def _measured(
 
 async def _watermarks(redis: Redis, n_partitions: int) -> list[int | None]:
     pipe = redis.pipeline(transaction=False)
+    pipe.exists(meta_key())
     for partition in range(n_partitions):
         pipe.hget(watermark_key(partition), "as_of_ms")
     rows = await _await(pipe.execute())
-    if not isinstance(rows, list) or len(rows) != n_partitions:
+    expected = n_partitions + 1
+    if not isinstance(rows, list) or len(rows) != expected:
         msg = "watermark read returned an unexpected shape"
         raise TypeError(msg)
+    if int(rows[0] or 0) == 0:
+        raise StoreUninitialized
     parsed: list[int | None] = []
-    for row in rows:
+    for row in rows[1:]:
         parsed.append(None if row is None else int(row))
     return parsed
 

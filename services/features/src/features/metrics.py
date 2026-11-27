@@ -103,6 +103,11 @@ class WorkerMetrics:
             "Events replayed because the Redis watermark was behind the committed offset.",
             registry=registry,
         )
+        self.store_uninitialized = Gauge(
+            "features_store_uninitialized",
+            "1 when fs:meta is missing and the online writer must not apply.",
+            registry=registry,
+        )
 
 
 def api_metrics(registry: CollectorRegistry | None = None) -> ApiMetrics:

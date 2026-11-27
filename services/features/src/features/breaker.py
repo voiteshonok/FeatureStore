@@ -28,8 +28,14 @@ def is_breaker_failure(exc: BaseException) -> bool:
 
     ``ResponseError`` is a bug (script or key type), not Redis being down.
     It is checked first because it is a ``RedisError``.
+    ``StoreUninitialized`` (missing ``fs:meta``) is not a Redis outage.
     """
     if isinstance(exc, ResponseError):
+        return False
+    # Local import avoids a cycle with freshness → windows.
+    from features.freshness import StoreUninitialized
+
+    if isinstance(exc, StoreUninitialized):
         return False
     return isinstance(exc, (TimeoutError, ConnectionError, OSError, RedisError))
 

@@ -8,6 +8,7 @@ from typing import Any
 from fakeredis import FakeAsyncRedis
 from httpx import ASGITransport, AsyncClient
 from pytest import MonkeyPatch
+from support import seed_store_meta
 
 from features.api import _lifespan, create_app
 from features.fallback import Snapshot
@@ -44,6 +45,14 @@ class _RedisDown:
     def pipeline(self, *, transaction: bool = False) -> object:
         _ = transaction
         raise ConnectionError("down")
+
+
+class _RedisUp:
+    async def ping(self) -> bool:
+        return True
+
+    async def exists(self, *_keys: object) -> int:
+        return 1
 
 
 class _Pool:
@@ -94,6 +103,21 @@ async def test_uninitialized_store_uses_fallback_mode() -> None:
     assert response.status_code == 200
     assert response.json()["mode"] == "fallback"
     assert response.json()["redis"] == "ok"
+
+
+async def test_missing_fs_meta_uses_fallback_mode() -> None:
+    """Production truth is EXISTS fs:meta, not only the process flag (T5.7)."""
+    redis = FakeAsyncRedis(decode_responses=True)
+    app = _app(redis, reader=_SnapshotReader())
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        missing = await client.get("/ready")
+        await seed_store_meta(redis)
+        present = await client.get("/ready")
+    assert missing.status_code == 200
+    assert missing.json()["mode"] == "fallback"
+    assert present.status_code == 200
+    assert present.json()["mode"] == "normal"
 
 
 async def test_both_stores_down_still_serves_defaults() -> None:

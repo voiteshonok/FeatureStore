@@ -9,7 +9,7 @@ from fakeredis import FakeAsyncRedis
 from prometheus_client import CollectorRegistry
 from redis.exceptions import ConnectionError as RedisConnectionError
 from redis.exceptions import ResponseError
-from support import BASE, make_event
+from support import BASE, load_ready_script, make_event, seed_store_meta
 
 from features.metrics import WorkerMetrics, worker_metrics
 from features.settings import Settings
@@ -20,7 +20,7 @@ from features.windows import (
     to_epoch_ms,
     watermark_key,
 )
-from features.worker import JsonFormatter, OnlineWriter, WatermarkSeek, apply_event, load_script
+from features.worker import JsonFormatter, OnlineWriter, WatermarkSeek, apply_event
 from schemas import FeatureSnapshot
 
 NOW = to_epoch_ms(BASE)
@@ -213,6 +213,7 @@ def test_json_log_includes_event_fields() -> None:
 
 async def test_handle_publishes_card_and_merchant_snapshots() -> None:
     redis = FakeAsyncRedis(decode_responses=True)
+    await seed_store_meta(redis)
     producer = FakeProducer()
     consumer = FakeConsumer()
     writer = _writer(redis, consumer, producer)
@@ -263,6 +264,7 @@ async def test_poison_payload_is_skipped_and_committed(caplog: pytest.LogCapture
 
 async def test_redis_outage_does_not_commit() -> None:
     inner = FakeAsyncRedis(decode_responses=True)
+    await seed_store_meta(inner)
     redis = FlakyRedis(inner, failures=3)
     consumer = FakeConsumer()
     writer = _writer(redis, consumer, sleep=_stop_sleep)
@@ -277,6 +279,7 @@ async def test_redis_outage_does_not_commit() -> None:
 
 async def test_redis_outage_retries_then_applies_once() -> None:
     inner = FakeAsyncRedis(decode_responses=True)
+    await seed_store_meta(inner)
     redis = FlakyRedis(inner, failures=1)
     consumer = FakeConsumer()
     writer = _writer(redis, consumer)
@@ -292,6 +295,7 @@ async def test_redis_outage_retries_then_applies_once() -> None:
 
 async def test_publish_failure_retries_without_double_counting() -> None:
     redis = FakeAsyncRedis(decode_responses=True)
+    await seed_store_meta(redis)
     producer = FakeProducer()
     producer.failures = 1
     consumer = FakeConsumer()
@@ -308,7 +312,7 @@ async def test_publish_failure_retries_without_double_counting() -> None:
 async def test_equal_watermark_republishes_without_changing_buckets() -> None:
     redis = FakeAsyncRedis(decode_responses=True)
     event = make_event()
-    sha = await load_script(redis)
+    sha = await load_ready_script(redis)
     assert await apply_event(redis, sha, event, partition=0, offset=7, now_ms=NOW) == "applied"
     producer = FakeProducer()
     consumer = FakeConsumer()
@@ -327,7 +331,7 @@ async def test_equal_watermark_republishes_without_changing_buckets() -> None:
 async def test_older_offset_is_committed_without_republish() -> None:
     redis = FakeAsyncRedis(decode_responses=True)
     event = make_event()
-    sha = await load_script(redis)
+    sha = await load_ready_script(redis)
     await apply_event(redis, sha, event, partition=0, offset=7, now_ms=NOW)
     producer = FakeProducer()
     consumer = FakeConsumer()
@@ -349,7 +353,7 @@ async def test_dup_event_advances_watermark_without_publish() -> None:
     registry = CollectorRegistry()
     redis = FakeAsyncRedis(decode_responses=True)
     event = make_event(amount_minor=180, status="declined")
-    sha = await load_script(redis)
+    sha = await load_ready_script(redis)
     assert await apply_event(redis, sha, event, partition=0, offset=7, now_ms=NOW) == "applied"
     producer = FakeProducer()
     consumer = FakeConsumer()
@@ -373,6 +377,7 @@ async def test_dup_event_advances_watermark_without_publish() -> None:
 
 async def test_noscript_reloads_and_applies() -> None:
     inner = FakeAsyncRedis(decode_responses=True)
+    await seed_store_meta(inner)
     redis = FlakyRedis(inner, failures=1, noscript=True)
     consumer = FakeConsumer()
     writer = _writer(redis, consumer)
@@ -385,6 +390,7 @@ async def test_noscript_reloads_and_applies() -> None:
 
 async def test_commit_failure_is_retried() -> None:
     redis = FakeAsyncRedis(decode_responses=True)
+    await seed_store_meta(redis)
     consumer = FakeConsumer()
     consumer.commit_failures = 1
     writer = _writer(redis, consumer)
@@ -397,6 +403,7 @@ async def test_commit_failure_is_retried() -> None:
 
 async def test_heartbeat_refreshes_only_caught_up_partitions() -> None:
     redis = FakeAsyncRedis(decode_responses=True)
+    await seed_store_meta(redis)
     caught = Partition(TOPIC, 0)
     behind = Partition(TOPIC, 1)
     other = Partition("other", 2)
@@ -419,6 +426,7 @@ async def test_heartbeat_refreshes_only_caught_up_partitions() -> None:
 
 async def test_heartbeat_marks_an_empty_log() -> None:
     redis = FakeAsyncRedis(decode_responses=True)
+    await seed_store_meta(redis)
     tp = Partition(TOPIC, 3)
     consumer = FakeConsumer(assignment={tp}, positions={tp: 0}, ends={tp: 0})
     writer = _writer(redis, consumer)
@@ -432,6 +440,7 @@ async def test_heartbeat_marks_an_empty_log() -> None:
 async def test_applied_latency_is_bucketed_and_a_duplicate_is_not() -> None:
     registry = CollectorRegistry()
     redis = FakeAsyncRedis(decode_responses=True)
+    await seed_store_meta(redis)
     writer = _writer(redis, metrics=worker_metrics(registry))
     event = make_event(ingest_time=BASE - timedelta(milliseconds=300))
 
@@ -468,6 +477,7 @@ async def test_watermark_seek_starts_after_the_stored_offset(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     redis = FakeAsyncRedis(decode_responses=True)
+    await seed_store_meta(redis)
     await redis.hset(watermark_key(0), "offset", "6")
     tp = TopicPartition(TOPIC, 0)
     consumer = FakeConsumer()
@@ -490,6 +500,7 @@ async def test_watermark_seek_starts_after_the_stored_offset(
 
 async def test_watermark_seek_leaves_committed_when_watermark_is_missing() -> None:
     redis = FakeAsyncRedis(decode_responses=True)
+    await seed_store_meta(redis)
     tp = TopicPartition(TOPIC, 0)
     consumer = FakeConsumer()
     consumer.committed_offsets[tp] = 10
@@ -504,6 +515,7 @@ async def test_watermark_seek_leaves_committed_when_watermark_is_missing() -> No
 
 async def test_watermark_seek_retries_redis_then_seeks() -> None:
     inner = FakeAsyncRedis(decode_responses=True)
+    await seed_store_meta(inner)
     await inner.hset(watermark_key(0), "offset", "6")
     redis = FlakyHget(inner, failures=1)
     tp = TopicPartition(TOPIC, 0)

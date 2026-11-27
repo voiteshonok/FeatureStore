@@ -8,6 +8,7 @@ from httpx import ASGITransport, AsyncClient
 from prometheus_client import CollectorRegistry
 from redis.exceptions import ConnectionError as RedisConnectionError
 from redis.exceptions import ResponseError
+from support import seed_store_meta
 
 from features.api import JsonFormatter, _partition_count, create_app
 from features.fallback import Snapshot
@@ -57,6 +58,9 @@ class _RedisDown:
 class _RedisUp:
     async def ping(self) -> bool:
         return True
+
+    async def exists(self, *_keys: object) -> int:
+        return 1
 
 
 class _Connection:
@@ -185,7 +189,9 @@ async def test_ready_reports_partition_mismatch() -> None:
 
 async def test_nine_feature_values_are_counted_with_their_status() -> None:
     registry = CollectorRegistry()
-    app = _app(FakeAsyncRedis(decode_responses=True), metrics=api_metrics(registry))
+    redis = FakeAsyncRedis(decode_responses=True)
+    await seed_store_meta(redis)
+    app = _app(redis, metrics=api_metrics(registry))
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
         response = await client.post("/v1/features", json=_body())
@@ -272,7 +278,9 @@ async def test_request_log_carries_the_request_id(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     caplog.set_level(logging.INFO, logger="features")
-    app = _app(FakeAsyncRedis(decode_responses=True))
+    redis = FakeAsyncRedis(decode_responses=True)
+    await seed_store_meta(redis)
+    app = _app(redis)
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
         response = await client.post("/v1/features", json=_body())

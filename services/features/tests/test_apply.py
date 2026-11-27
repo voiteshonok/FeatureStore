@@ -2,7 +2,7 @@ from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 from fakeredis import FakeAsyncRedis
-from support import BASE, fixed_id, make_event
+from support import BASE, fixed_id, load_ready_script, make_event
 
 from features.windows import (
     DAY_MS,
@@ -21,7 +21,7 @@ from features.windows import (
     to_epoch_ms,
     watermark_key,
 )
-from features.worker import apply_event, load_script
+from features.worker import apply_event
 
 
 def _at(seconds: int) -> datetime:
@@ -40,7 +40,7 @@ async def _hexpiretime(redis: FakeAsyncRedis, key: str, *fields: str) -> list[in
 
 async def test_apply_writes_card_merchant_geo_and_watermark() -> None:
     redis = FakeAsyncRedis(decode_responses=True)
-    sha = await load_script(redis)
+    sha = await load_ready_script(redis)
     event = make_event(ingest_time=_at(2), amount_minor=180, status="declined")
     now_ms = to_epoch_ms(BASE) + 5_000
 
@@ -66,7 +66,7 @@ async def test_apply_writes_card_merchant_geo_and_watermark() -> None:
 
 async def test_apply_skips_offset_at_or_below_watermark() -> None:
     redis = FakeAsyncRedis(decode_responses=True)
-    sha = await load_script(redis)
+    sha = await load_ready_script(redis)
     first = make_event()
     now_ms = to_epoch_ms(BASE)
     assert await apply_event(redis, sha, first, partition=0, offset=5, now_ms=now_ms) == "applied"
@@ -88,7 +88,7 @@ async def test_apply_skips_offset_at_or_below_watermark() -> None:
 
 async def test_field_and_key_expiry_from_event_time() -> None:
     redis = FakeAsyncRedis(decode_responses=True)
-    sha = await load_script(redis)
+    sha = await load_ready_script(redis)
     now_ms = to_epoch_ms(BASE)
     event = make_event()
     await apply_event(redis, sha, event, partition=1, offset=0, now_ms=now_ms)
@@ -116,7 +116,7 @@ async def test_field_and_key_expiry_from_event_time() -> None:
 
 async def test_event_older_than_25h_leaves_no_window_keys() -> None:
     redis = FakeAsyncRedis(decode_responses=True)
-    sha = await load_script(redis)
+    sha = await load_ready_script(redis)
     now = datetime.now(UTC).replace(microsecond=0)
     now_ms = to_epoch_ms(now)
     # Hour fields live until the end of the event's hour, plus 24h and 1min.
@@ -141,7 +141,7 @@ async def test_event_older_than_25h_leaves_no_window_keys() -> None:
 
 async def test_late_event_does_not_shorten_card_or_geo_expiry() -> None:
     redis = FakeAsyncRedis(decode_responses=True)
-    sha = await load_script(redis)
+    sha = await load_ready_script(redis)
     now = datetime.now(UTC).replace(microsecond=0)
     now_ms = to_epoch_ms(now)
     first = make_event(
@@ -170,7 +170,7 @@ async def test_late_event_does_not_shorten_card_or_geo_expiry() -> None:
 
 async def test_same_event_id_new_offset_is_dup_event() -> None:
     redis = FakeAsyncRedis(decode_responses=True)
-    sha = await load_script(redis)
+    sha = await load_ready_script(redis)
     now_ms = to_epoch_ms(BASE)
     event = make_event(event_id=fixed_id(), amount_minor=250, status="declined")
     assert await apply_event(redis, sha, event, partition=3, offset=10, now_ms=now_ms) == "applied"
@@ -191,7 +191,7 @@ async def test_same_event_id_new_offset_is_dup_event() -> None:
 
 async def test_stream_window_count_matches_last_1440_minutes() -> None:
     redis = FakeAsyncRedis(decode_responses=True)
-    sha = await load_script(redis)
+    sha = await load_ready_script(redis)
     now = datetime.now(UTC).replace(microsecond=0)
     now_ms = to_epoch_ms(now)
     merchant_id = "m-window"
@@ -223,7 +223,7 @@ async def test_stream_window_count_matches_last_1440_minutes() -> None:
 
 async def test_all_events_older_than_25h_leave_no_window_keys() -> None:
     redis = FakeAsyncRedis(decode_responses=True)
-    sha = await load_script(redis)
+    sha = await load_ready_script(redis)
     now = datetime.now(UTC).replace(microsecond=0)
     now_ms = to_epoch_ms(now)
     for index in range(5):

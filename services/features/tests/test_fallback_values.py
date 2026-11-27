@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 from fakeredis import FakeAsyncRedis
 from hypothesis import assume, given, settings
 from hypothesis import strategies as st
+from support import seed_store_meta
 
 from features.fallback import Snapshot, fallback_values
 from features.freshness import serve
@@ -56,8 +57,10 @@ def test_fallback_keys_match_serve(
         )
 
     async def _keys() -> list[str]:
+        redis = FakeAsyncRedis(decode_responses=True)
+        await seed_store_meta(redis)
         online = await serve(
-            FakeAsyncRedis(decode_responses=True),
+            redis,
             request,
             now=when,
             n_partitions=4,

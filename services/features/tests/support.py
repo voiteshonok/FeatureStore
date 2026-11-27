@@ -3,10 +3,32 @@
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
+from features.windows import meta_key, to_epoch_ms
 from schemas import TransactionEvent
 
 # Near wall clock so apply.lua absolute PEXPIREAT / HPEXPIREAT (ADR-017) stay in the future.
 BASE = datetime.now(UTC).replace(microsecond=0)
+
+
+async def seed_store_meta(redis: object, *, now_ms: int | None = None) -> None:
+    """Write ``fs:meta`` so apply.lua and serve() treat Redis as initialized."""
+    stamp = to_epoch_ms(BASE) if now_ms is None else now_ms
+    await redis.hset(  # type: ignore[union-attr]
+        meta_key(),
+        mapping={
+            "generation": "1",
+            "initialized_at_ms": str(stamp),
+            "source": "bootstrap",
+        },
+    )
+
+
+async def load_ready_script(redis: object) -> str:
+    """Seed ``fs:meta`` then ``SCRIPT LOAD`` apply.lua for unit tests."""
+    from features.worker import load_script
+
+    await seed_store_meta(redis)
+    return await load_script(redis)  # type: ignore[arg-type]
 
 
 def make_event(**overrides: object) -> TransactionEvent:

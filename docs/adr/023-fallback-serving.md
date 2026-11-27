@@ -114,6 +114,14 @@ stable RPS from F7.
 - **HTTP 503 instead of `default` when both stores are down** — contradicts the
   design-doc failure table and removes a usable scoring response.
 
+### Stage-6 rebuild contract (checklist)
+
+After Redis data loss, rebuild is: FLUSH (or empty volume) → replay from Kafka →
+write ``fs:meta`` with ``generation+1`` and ``source=rebuild`` only at the end.
+While replay runs, the API serves fallback (`store_uninitialized` until meta
+exists). ``make rebuild`` is the operator entry point (stage 6); this ADR only
+fixes the marker semantics.
+
 ## Consequences
 
 - Snapshot age grows for the whole Redis outage; `as_of` / `age_ms` make that
@@ -121,3 +129,5 @@ stable RPS from F7.
 - Readiness no longer cascades Redis failure through features-api healthchecks
   into ALB deregistration while fallback still works.
 - System stream `mode=fallback` (ADR-022) can key off features-api `/ready`.
+- Missing ``fs:meta`` is an explicit fallback trigger; heartbeat must not recreate
+  empty ``wm:*`` after FLUSHALL (T5.7).

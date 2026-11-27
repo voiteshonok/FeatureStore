@@ -1,7 +1,7 @@
 from datetime import timedelta
 
 from fakeredis import FakeAsyncRedis
-from support import BASE
+from support import BASE, seed_store_meta
 
 from features.freshness import serve
 from features.geo import velocity_kmh
@@ -34,6 +34,7 @@ def test_zero_time_span_has_no_velocity() -> None:
 
 async def test_missing_coordinates_or_stored_point_is_default() -> None:
     redis = FakeAsyncRedis(decode_responses=True)
+    await seed_store_meta(redis)
     no_coords = await serve(redis, _request(), now=BASE, n_partitions=4)
     assert no_coords["geo_velocity_kmh"].status is FeatureStatus.default
     assert no_coords["geo_velocity_kmh"].value is None
@@ -50,6 +51,7 @@ async def test_missing_coordinates_or_stored_point_is_default() -> None:
 
 async def test_zero_time_span_against_the_stored_point_is_default() -> None:
     redis = FakeAsyncRedis(decode_responses=True)
+    await seed_store_meta(redis)
     origin_ms = to_epoch_ms(BASE)
     await redis.set(geo_key("card-geo"), format_geo(0.0, 0.0, origin_ms))
 
@@ -66,6 +68,7 @@ async def test_zero_time_span_against_the_stored_point_is_default() -> None:
 
 async def test_stored_point_returns_the_haversine_velocity() -> None:
     redis = FakeAsyncRedis(decode_responses=True)
+    await seed_store_meta(redis)
     origin_ms = to_epoch_ms(BASE)
     await redis.set(geo_key("card-geo"), format_geo(0.0, 0.0, origin_ms))
     features = await serve(

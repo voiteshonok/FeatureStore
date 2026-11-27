@@ -15,9 +15,10 @@ import pytest
 from hypothesis import example, given, settings
 from hypothesis import strategies as st
 from redis.asyncio import Redis
+from support import load_ready_script
 
 from features.windows import card_stream_features, merchant_stream_features
-from features.worker import apply_event, load_script
+from features.worker import apply_event
 from schemas import TransactionEvent
 
 pytestmark = pytest.mark.integration
@@ -299,7 +300,7 @@ async def _assert_replay_matches_oracle(
     redis = Redis.from_url(redis_url, decode_responses=True)
     try:
         await redis.flushdb()
-        sha = await load_script(redis)
+        sha = await load_ready_script(redis)
         for event_index, offset in delivery:
             await apply_event(
                 redis,

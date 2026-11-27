@@ -43,9 +43,10 @@ from features.examples import (
     apply_response_examples,
 )
 from features.fallback import SnapshotReader, fallback_values
-from features.freshness import serve
+from features.freshness import StoreUninitialized, serve
 from features.metrics import API_METRICS, ApiMetrics, start_metrics_server
 from features.settings import Settings
+from features.windows import meta_key
 from schemas import (
     CATALOG,
     FeatureRequest,
@@ -274,6 +275,18 @@ async def _redis_ready(redis: Redis | None) -> bool:
     except Exception:
         return False
     return True
+
+
+async def _store_initialized(redis: Redis | None) -> bool:
+    """True when ``fs:meta`` exists. Missing marker → fallback mode (T5.7)."""
+    if redis is None:
+        return False
+    try:
+        return bool(
+            await asyncio.wait_for(redis.exists(meta_key()), timeout=_REDIS_READY_TIMEOUT_S)
+        )
+    except Exception:
+        return False
 
 
 async def _clickhouse_ready(reader: SnapshotReader | None) -> bool:
@@ -570,8 +583,9 @@ def create_app(
         },
     )
     async def ready(request: Request) -> JSONResponse:
+        redis_client = getattr(request.app.state, "redis", None)
         redis_ok, clickhouse_ok, postgres_ok = await asyncio.gather(
-            _redis_ready(getattr(request.app.state, "redis", None)),
+            _redis_ready(redis_client),
             _clickhouse_ready(getattr(request.app.state, "reader", None)),
             _postgres_ready(getattr(request.app.state, "pool", None)),
         )
@@ -584,7 +598,13 @@ def create_app(
             body["status"] = "not_ready"
             body["reason"] = "partition_mismatch"
             return JSONResponse(status_code=503, content=body)
-        initialized = not getattr(request.app.state, "store_uninitialized", False)
+        flag_uninit = getattr(request.app.state, "store_uninitialized", False)
+        if flag_uninit:
+            initialized = False
+        elif redis_ok:
+            initialized = await _store_initialized(redis_client)
+        else:
+            initialized = False
         if redis_ok and initialized:
             body["status"] = "ready"
             body["mode"] = "normal"
@@ -646,6 +666,11 @@ def create_app(
                             now=now,
                             n_partitions=settings.n_partitions,
                         )
+                except StoreUninitialized:
+                    settled = True
+                    features, source, outcome = await _from_fallback(
+                        request, body, now, "store_uninitialized"
+                    )
                 except ResponseError:
                     settled = True
                     _observe(metrics, "error", started)

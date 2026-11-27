@@ -2,7 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 2026-11-15
-- **Related:** US-3.2; ADR-000, ADR-001, ADR-003, ADR-012
+- **Related:** ADR-023; US-3.2; ADR-000, ADR-001, ADR-003, ADR-012
 
 ## Context
 
@@ -58,8 +58,8 @@ default, with `as_of` and `age_ms` unset. On-demand `geo_velocity_kmh` is not
 part of the snapshot and is not covered by `stale_after`. Without coordinates
 it is `default` (ADR-000).
 
-`fallback` is defined in stage 5, for the path used when Redis is down.
-`FeatureStatus.fallback` exists for that status.
+`fallback` is defined in [ADR-023](023-fallback-serving.md) for the path used
+when Redis is down. `FeatureStatus.fallback` exists for that status.
 
 ## Alternatives considered
 
@@ -83,4 +83,4 @@ it is `default` (ADR-000).
 - The Redis key that holds the time watermark is chosen with the feature
   service, beside the offset watermark from ADR-003. This ADR fixes the
   meaning, not the key layout.
-- `fallback` stays unspecified until stage 5.
+- `fallback` is specified in [ADR-023](023-fallback-serving.md).

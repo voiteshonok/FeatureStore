@@ -28,6 +28,11 @@ class _SnapshotReader:
     def __init__(self, *, fail: bool = False) -> None:
         self.fail = fail
 
+    async def ping(self) -> bool:
+        if self.fail:
+            return False
+        return True
+
     async def latest(
         self,
         card_token: str | None,
@@ -105,31 +110,77 @@ async def test_health_does_not_check_dependencies() -> None:
     assert response.json() == {"status": "ok"}
 
 
-async def test_ready_names_the_failed_probe() -> None:
-    redis_down = _app(_RedisDown(), _Pool())
-    transport = ASGITransport(app=redis_down)
-    async with AsyncClient(transport=transport, base_url="http://test") as client:
-        response = await client.get("/ready")
-    assert response.status_code == 503
-    assert response.json()["redis"] == "down"
-    assert response.json()["postgres"] == "ok"
-
-    postgres_down = _app(_RedisUp(), _Pool(fail=True))
-    transport = ASGITransport(app=postgres_down)
-    async with AsyncClient(transport=transport, base_url="http://test") as client:
-        response = await client.get("/ready")
-    assert response.status_code == 503
-    assert response.json()["redis"] == "ok"
-    assert response.json()["postgres"] == "down"
-
-
-async def test_ready_is_ok_when_both_probes_pass() -> None:
-    app = _app(_RedisUp(), _Pool())
+async def test_ready_falls_back_when_redis_is_down() -> None:
+    app = _app(_RedisDown(), _Pool())
+    app.state.reader = _SnapshotReader()
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
         response = await client.get("/ready")
     assert response.status_code == 200
-    assert response.json() == {"status": "ready", "redis": "ok", "postgres": "ok"}
+    body = response.json()
+    assert body["status"] == "ready"
+    assert body["mode"] == "fallback"
+    assert body["redis"] == "down"
+    assert body["clickhouse"] == "ok"
+    assert body["postgres"] == "ok"
+
+
+async def test_ready_keeps_normal_when_postgres_is_down() -> None:
+    app = _app(_RedisUp(), _Pool(fail=True))
+    app.state.reader = _SnapshotReader()
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        response = await client.get("/ready")
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] == "ready"
+    assert body["mode"] == "normal"
+    assert body["redis"] == "ok"
+    assert body["clickhouse"] == "ok"
+    assert body["postgres"] == "down"
+
+
+async def test_ready_is_ok_when_stores_pass() -> None:
+    app = _app(_RedisUp(), _Pool())
+    app.state.reader = _SnapshotReader()
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        response = await client.get("/ready")
+    assert response.status_code == 200
+    assert response.json() == {
+        "status": "ready",
+        "mode": "normal",
+        "redis": "ok",
+        "clickhouse": "ok",
+        "postgres": "ok",
+    }
+
+
+async def test_ready_is_503_when_both_stores_are_down() -> None:
+    app = _app(_RedisDown(), _Pool())
+    app.state.reader = _SnapshotReader(fail=True)
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        response = await client.get("/ready")
+    assert response.status_code == 503
+    body = response.json()
+    assert body["status"] == "not_ready"
+    assert body["redis"] == "down"
+    assert body["clickhouse"] == "down"
+    assert "mode" not in body
+
+
+async def test_ready_reports_partition_mismatch() -> None:
+    app = _app(_RedisUp(), _Pool())
+    app.state.reader = _SnapshotReader()
+    app.state.partition_mismatch = True
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        response = await client.get("/ready")
+    assert response.status_code == 503
+    body = response.json()
+    assert body["status"] == "not_ready"
+    assert body["reason"] == "partition_mismatch"
 
 
 async def test_nine_feature_values_are_counted_with_their_status() -> None:

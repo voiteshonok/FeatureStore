@@ -71,7 +71,7 @@ class SnapshotReader:
             await close()
 
     async def ping(self) -> bool:
-        """True when ``SELECT 1`` succeeds. Used later by ``/ready``."""
+        """True when ``SELECT 1`` succeeds. Used by ``/ready`` (ADR-023)."""
         try:
             result = await self.client.query("SELECT 1")
         except (OSError, TimeoutError, DatabaseError):

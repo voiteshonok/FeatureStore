@@ -44,11 +44,11 @@ ErrorBody = ProblemDetails
 
 
 class ReadyBody(BaseModel):
-    """``GET /ready`` body."""
+    """``GET /ready`` body. Upstream fields are informational (ADR-023)."""
 
     model_config = ConfigDict(extra="forbid")
 
-    status: Literal["ready", "not_ready"]
+    status: Literal["ready"]
     features: Probe
     detection: Probe
 

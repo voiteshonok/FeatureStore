@@ -44,8 +44,26 @@ FEATURE_RESPONSE_EXAMPLE: dict[str, Any] = {
 }
 
 HEALTH_EXAMPLE: dict[str, str] = {"status": "ok"}
-READY_OK: dict[str, str] = {"status": "ready", "redis": "ok", "postgres": "ok"}
-READY_DOWN: dict[str, str] = {"status": "not_ready", "redis": "down", "postgres": "ok"}
+READY_OK: dict[str, str] = {
+    "status": "ready",
+    "mode": "normal",
+    "redis": "ok",
+    "clickhouse": "ok",
+    "postgres": "ok",
+}
+READY_FALLBACK: dict[str, str] = {
+    "status": "ready",
+    "mode": "fallback",
+    "redis": "down",
+    "clickhouse": "ok",
+    "postgres": "ok",
+}
+READY_DOWN: dict[str, str] = {
+    "status": "not_ready",
+    "redis": "down",
+    "clickhouse": "down",
+    "postgres": "ok",
+}
 
 API_DESCRIPTION = (
     "Internal feature lookup. Scoring clients reach this API through the gateway, "
@@ -63,7 +81,11 @@ FEATURES_DESCRIPTION = (
     "they must not appear in URLs, access logs, or proxy caches."
 )
 HEALTH_DESCRIPTION = "The process is up. This probe does not check Redis or Postgres."
-READY_DESCRIPTION = "Redis and Postgres each answer within one second."
+READY_DESCRIPTION = (
+    "Redis (200 ms) and ClickHouse (300 ms) are probed in parallel (ADR-023). "
+    "200 with mode=normal or mode=fallback; 503 only when both stores are down "
+    "or the Kafka partition count mismatches. Postgres is informational."
+)
 
 
 def apply_response_examples(schema: dict[str, Any]) -> None:
@@ -75,6 +97,6 @@ def apply_response_examples(schema: dict[str, Any]) -> None:
 
 ERROR_CODES: dict[tuple[str, str], tuple[str, ...]] = {
     ("get", "/health"): ("500",),
-    ("get", "/ready"): ("500",),
+    ("get", "/ready"): ("503", "500"),
     ("post", "/v1/features"): ("422", "503", "500"),
 }

@@ -9,7 +9,8 @@
 Operators need to see a stopped component within 10 s without client polling
 (Real-time Analytics forbids scheduled refresh from the browser). Component
 health is not an event stream: it is the result of dependency probes. After
-stage 5 the same channel will carry a `fallback` degradation mode.
+stage 5 the same channel will carry a `fallback` degradation mode
+([ADR-023](023-fallback-serving.md)).
 
 ## Decision
 
@@ -27,7 +28,8 @@ stage 5 the same channel will carry a `fallback` degradation mode.
   status stays `unknown` until a probe exists without direct gateway access.
 - **SSE** `GET /v1/stream/system`: event `snapshot` on connect, event `change`
   only when a status flips or lag crosses 1000. Field `mode` is `normal` or
-  `degraded` (any `down`); `fallback` is reserved for stage 5. Session operators
+  `degraded` (any `down`); `fallback` follows features-api readiness in
+  [ADR-023](023-fallback-serving.md) (wired in T5.9). Session operators
   only (same RBAC as alert reads). `: ping` every 15 s.
 - **Partial results:** if Prometheus is down, `lag` is `null` and HTTP-derived
   statuses still flow. This is intentional Microservices partial availability.

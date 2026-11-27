@@ -2,7 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 2026-11-07
-- **Related:** US-3.3, US-4.1, US-4.2, K3, K4; ADR-001, ADR-005
+- **Related:** US-3.3, US-4.1, US-4.2, K3, K4; ADR-001, ADR-005, ADR-023
 
 ## Context
 
@@ -37,7 +37,8 @@ Usage:
 ## Consequences
 
 - Fallback values may be older when Redis has been down for a while; `as_of` makes
-  their age explicit.
+  their age explicit. Serving semantics, readiness, and the K3 oracle for that
+  path are in [ADR-023](023-fallback-serving.md).
 - Deduplication in `ReplacingMergeTree` is eventual; queries that need exact results
   use `FINAL` or `argMax`.
 - Storage grows with every event; retention is not a concern for the experiment scale.

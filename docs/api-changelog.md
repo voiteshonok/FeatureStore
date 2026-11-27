@@ -11,6 +11,14 @@ filter. They are listed in this file. A breaking change adds `/v2/` and keeps
 `v1` for one release. During that release, responses on `v1` include a
 `Deprecation` header.
 
+## 2026-11-27 — Readiness without cascade (ADR-023)
+
+`GET /ready` on features-api returns `mode=normal` or `mode=fallback` with
+HTTP 200 when at least one store can serve; HTTP 503 only when Redis and
+ClickHouse are both down (or on a Kafka partition mismatch). Postgres is
+informational. Gateway `GET /ready` stays HTTP 200 whenever the gateway
+process can serve; upstream probe results remain in the body only.
+
 ## 2026-11-27 — Degradation journal (US-3.4)
 
 Non-fresh `POST /v1/features` responses are logged once per request on

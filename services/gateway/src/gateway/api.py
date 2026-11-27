@@ -69,8 +69,8 @@ from gateway.examples import (
     OPENAPI_TAGS,
     PATCH_DESCRIPTION,
     PATCH_EXAMPLES,
+    READY_DEGRADED,
     READY_DESCRIPTION,
-    READY_DOWN,
     READY_OK,
     RULE_CARD,
     RULE_MERCHANT,
@@ -400,6 +400,7 @@ async def _probe(
 
 
 async def _ready(request: Request) -> JSONResponse:
+    """Gateway is ready when this process can serve; upstreams are informational."""
     client: httpx.AsyncClient = request.app.state.client
     settings: Settings = request.app.state.settings
     pairs = await asyncio.gather(
@@ -407,13 +408,12 @@ async def _ready(request: Request) -> JSONResponse:
         _probe(client, "detection", settings.detection_url, _READY_BUDGET_S),
     )
     status = dict(pairs)
-    ready_ok = status["features"] == "ok" and status["detection"] == "ok"
     body = {
-        "status": "ready" if ready_ok else "not_ready",
+        "status": "ready",
         "features": status["features"],
         "detection": status["detection"],
     }
-    return JSONResponse(status_code=200 if ready_ok else 503, content=body)
+    return JSONResponse(status_code=200, content=body)
 
 
 async def _proxy(
@@ -576,14 +576,16 @@ def _install_routes(app: FastAPI, limiter: Limiter, rate: str) -> None:
         openapi_extra=SEC_PUBLIC,
         responses={
             200: {
-                "description": "Dependencies are up.",
+                "description": "Gateway can serve. Upstream fields are informational.",
                 "model": ReadyBody,
-                "content": {"application/json": {"example": READY_OK}},
-            },
-            503: {
-                "description": "A dependency is down.",
-                "model": ReadyBody,
-                "content": {"application/json": {"example": READY_DOWN}},
+                "content": {
+                    "application/json": {
+                        "examples": {
+                            "ok": {"value": READY_OK},
+                            "upstream_down": {"value": READY_DEGRADED},
+                        }
+                    }
+                },
             },
         },
     )

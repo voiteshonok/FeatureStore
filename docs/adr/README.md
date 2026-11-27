@@ -26,3 +26,4 @@ new ADR that supersedes the old one.
 | [020](020-operator-authentication.md) | Operator authentication | Accepted | 2026-11-21 |
 | [021](021-live-stream-dashboard.md) | Live stream for the dashboard | Accepted | 2026-11-21 |
 | [022](022-system-state-stream.md) | System state stream for the dashboard | Accepted | 2026-11-21 |
+| [023](023-fallback-serving.md) | Fallback serving | Accepted | 2026-11-26 |

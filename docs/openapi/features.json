@@ -74,17 +74,39 @@
           "ops"
         ],
         "summary": "Ready",
-        "description": "Redis and Postgres each answer within one second.",
+        "description": "Redis (200 ms) and ClickHouse (300 ms) are probed in parallel (ADR-023). 200 with mode=normal or mode=fallback; 503 only when both stores are down or the Kafka partition count mismatches. Postgres is informational.",
         "operationId": "ready_ready_get",
         "responses": {
           "200": {
-            "description": "Redis and Postgres are up.",
+            "description": "Redis (normal) or ClickHouse (fallback) can serve.",
             "content": {
               "application/json": {
                 "schema": {},
+                "examples": {
+                  "normal": {
+                    "value": {
+                      "status": "ready",
+                      "mode": "normal",
+                      "redis": "ok",
+                      "clickhouse": "ok",
+                      "postgres": "ok"
+                    }
+                  },
+                  "fallback": {
+                    "value": {
+                      "status": "ready",
+                      "mode": "fallback",
+                      "redis": "down",
+                      "clickhouse": "ok",
+                      "postgres": "ok"
+                    }
+                  }
+                },
                 "example": {
                   "status": "ready",
+                  "mode": "normal",
                   "redis": "ok",
+                  "clickhouse": "ok",
                   "postgres": "ok"
                 }
               }
@@ -100,23 +122,15 @@
             }
           },
           "503": {
-            "description": "A dependency is down.",
+            "$ref": "#/components/responses/UpstreamUnavailable",
             "content": {
               "application/json": {
                 "example": {
                   "status": "not_ready",
                   "redis": "down",
+                  "clickhouse": "down",
                   "postgres": "ok"
                 }
-              }
-            },
-            "headers": {
-              "X-Request-ID": {
-                "description": "Correlation id. Echoed from the request or generated when the header is empty.",
-                "schema": {
-                  "type": "string"
-                },
-                "example": "6f1c2a40-9b17-4e5a-8c31-0a6d4e8b7f22"
               }
             }
           },

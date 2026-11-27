@@ -38,6 +38,7 @@ from features.examples import (
     OPENAPI_TAGS,
     READY_DESCRIPTION,
     READY_DOWN,
+    READY_FALLBACK,
     READY_OK,
     apply_response_examples,
 )
@@ -56,7 +57,10 @@ from schemas import (
 )
 from schemas.openapi_problems import finalize_documented_openapi
 
-_READY_TIMEOUT_S = 1.0
+_REDIS_READY_TIMEOUT_S = 0.2
+_CLICKHOUSE_READY_TIMEOUT_S = 0.3
+_POSTGRES_READY_TIMEOUT_S = 1.0
+_POOL_OPEN_TIMEOUT_S = 2.0
 _PORT = 8001
 _FEATURE_SOURCE = {
     "description": (
@@ -227,25 +231,30 @@ async def _close_admin(admin: AIOKafkaAdminClient, logger: logging.Logger) -> No
         logger.warning("kafka admin close failed", exc_info=True)
 
 
+async def _topic_partition_count(settings: Settings) -> int | None:
+    """Return the partition count for ``raw_topic``, or None while Kafka is down."""
+    logger = logging.getLogger("features")
+    admin = AIOKafkaAdminClient(
+        bootstrap_servers=settings.kafka_bootstrap,
+        client_id="features-api",
+    )
+    try:
+        await admin.start()
+        described = await admin.describe_topics([settings.raw_topic])
+        return _partition_count(described, settings.raw_topic)
+    except Exception:
+        logger.warning("kafka metadata check failed", exc_info=True)
+        return None
+    finally:
+        await _close_admin(admin, logger)
+
+
 async def assert_topic_partitions(settings: Settings) -> None:
     """Wait until ``transactions.raw`` exists, then require ``n_partitions``."""
     logger = logging.getLogger("features")
     backoff = settings.redis_backoff_s
     while True:
-        admin = AIOKafkaAdminClient(
-            bootstrap_servers=settings.kafka_bootstrap,
-            client_id="features-api",
-        )
-        count: int | None = None
-        try:
-            await admin.start()
-            described = await admin.describe_topics([settings.raw_topic])
-            count = _partition_count(described, settings.raw_topic)
-        except Exception:
-            logger.warning("kafka metadata check failed", exc_info=True)
-            count = None
-        finally:
-            await _close_admin(admin, logger)
+        count = await _topic_partition_count(settings)
         if count is None:
             logger.info("waiting for topic %s", settings.raw_topic)
             await asyncio.sleep(backoff)
@@ -257,17 +266,31 @@ async def assert_topic_partitions(settings: Settings) -> None:
         return
 
 
-async def _redis_ready(redis: Redis) -> bool:
+async def _redis_ready(redis: Redis | None) -> bool:
+    if redis is None:
+        return False
     try:
-        await asyncio.wait_for(redis.ping(), timeout=_READY_TIMEOUT_S)
+        await asyncio.wait_for(redis.ping(), timeout=_REDIS_READY_TIMEOUT_S)
     except Exception:
         return False
     return True
 
 
-async def _postgres_ready(pool: AsyncConnectionPool[AsyncConnection[TupleRow]]) -> bool:
+async def _clickhouse_ready(reader: SnapshotReader | None) -> bool:
+    if reader is None:
+        return False
     try:
-        await asyncio.wait_for(_probe_postgres(pool), timeout=_READY_TIMEOUT_S)
+        async with asyncio.timeout(_CLICKHOUSE_READY_TIMEOUT_S):
+            return await reader.ping()
+    except Exception:
+        return False
+
+
+async def _postgres_ready(pool: AsyncConnectionPool[AsyncConnection[TupleRow]] | None) -> bool:
+    if pool is None:
+        return False
+    try:
+        await asyncio.wait_for(_probe_postgres(pool), timeout=_POSTGRES_READY_TIMEOUT_S)
     except Exception:
         return False
     return True
@@ -276,6 +299,64 @@ async def _postgres_ready(pool: AsyncConnectionPool[AsyncConnection[TupleRow]]) 
 async def _probe_postgres(pool: AsyncConnectionPool[AsyncConnection[TupleRow]]) -> None:
     async with pool.connection() as conn:
         await conn.execute("SELECT 1")
+
+
+def _probe_label(ok: bool) -> str:
+    return "ok" if ok else "down"
+
+
+async def _catalog_loop(
+    pool: AsyncConnectionPool[AsyncConnection[TupleRow]],
+    settings: Settings,
+) -> None:
+    """Open the pool and upsert the catalog; retry with backoff on failure."""
+    logger = logging.getLogger("features")
+    backoff = settings.redis_backoff_s
+    while True:
+        try:
+            await pool.open(wait=True, timeout=_POOL_OPEN_TIMEOUT_S)
+            await upsert_catalog(pool)
+            logger.info("feature catalog upserted")
+            return
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.warning("catalog upsert failed; retrying", exc_info=True)
+            await asyncio.sleep(backoff)
+            backoff = min(backoff * 2, settings.redis_backoff_max_s)
+
+
+async def _partition_loop(app: FastAPI, settings: Settings) -> None:
+    """Watch Kafka partition count without blocking process start (ADR-023)."""
+    logger = logging.getLogger("features")
+    backoff = settings.redis_backoff_s
+    while True:
+        try:
+            count = await _topic_partition_count(settings)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.warning("partition check failed; retrying", exc_info=True)
+            count = None
+        if count is None:
+            logger.info("waiting for topic %s", settings.raw_topic)
+            await asyncio.sleep(backoff)
+            backoff = min(backoff * 2, settings.redis_backoff_max_s)
+            continue
+        if count != settings.n_partitions:
+            app.state.partition_mismatch = True
+            logger.error(
+                "%s has %s partitions, expected %s",
+                settings.raw_topic,
+                count,
+                settings.n_partitions,
+            )
+            await asyncio.sleep(backoff)
+            backoff = min(backoff * 2, settings.redis_backoff_max_s)
+            continue
+        app.state.partition_mismatch = False
+        logger.info("topic %s has %s partitions", settings.raw_topic, count)
+        return
 
 
 def _observe(metrics: ApiMetrics, outcome: str, started: float) -> None:
@@ -373,6 +454,7 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings: Settings = app.state.settings
     start_metrics_server(settings.metrics_port, app.state.metrics.registry)
     configure_logging()
+    logger = logging.getLogger("features")
     redis = Redis.from_url(
         settings.redis_url,
         decode_responses=True,
@@ -388,23 +470,31 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
         max_size=4,
         open=False,
     )
-    await pool.open(wait=True, timeout=30)
     reader: SnapshotReader | None = None
     try:
         reader = await SnapshotReader.connect(settings)
     except Exception:
-        logging.getLogger("features").warning("clickhouse reader unavailable")
+        logger.warning("clickhouse reader unavailable")
+    app.state.redis = redis
+    app.state.pool = pool
+    app.state.reader = reader
+    app.state.partition_mismatch = False
+    tasks = [
+        asyncio.create_task(_catalog_loop(pool, settings), name="features-catalog"),
+        asyncio.create_task(_partition_loop(app, settings), name="features-partitions"),
+    ]
     try:
-        await upsert_catalog(pool)
-        await assert_topic_partitions(settings)
-        app.state.redis = redis
-        app.state.pool = pool
-        app.state.reader = reader
         yield
     finally:
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
         if reader is not None:
             await reader.aclose()
-        await pool.close()
+        try:
+            await pool.close()
+        except Exception:
+            logger.warning("postgres pool close failed", exc_info=True)
         await redis.aclose()
 
 
@@ -433,6 +523,7 @@ def create_app(
         resolved.breaker_close_after,
     )
     app.state.store_uninitialized = False
+    app.state.partition_mismatch = False
     app.state.reader = None
     configure_logging()
     install_request_id_middleware(app)
@@ -462,24 +553,48 @@ def create_app(
         openapi_extra={"security": []},
         responses={
             200: {
-                "description": "Redis and Postgres are up.",
-                "content": {"application/json": {"example": READY_OK}},
+                "description": "Redis (normal) or ClickHouse (fallback) can serve.",
+                "content": {
+                    "application/json": {
+                        "examples": {
+                            "normal": {"value": READY_OK},
+                            "fallback": {"value": READY_FALLBACK},
+                        }
+                    }
+                },
             },
             503: {
-                "description": "A dependency is down.",
+                "description": "Both stores are down, or the Kafka partition count mismatches.",
                 "content": {"application/json": {"example": READY_DOWN}},
             },
         },
     )
     async def ready(request: Request) -> JSONResponse:
-        redis_ok = await _redis_ready(request.app.state.redis)
-        postgres_ok = await _postgres_ready(request.app.state.pool)
-        body = {
-            "status": "ready" if redis_ok and postgres_ok else "not_ready",
-            "redis": "ok" if redis_ok else "down",
-            "postgres": "ok" if postgres_ok else "down",
+        redis_ok, clickhouse_ok, postgres_ok = await asyncio.gather(
+            _redis_ready(getattr(request.app.state, "redis", None)),
+            _clickhouse_ready(getattr(request.app.state, "reader", None)),
+            _postgres_ready(getattr(request.app.state, "pool", None)),
+        )
+        body: dict[str, str] = {
+            "redis": _probe_label(redis_ok),
+            "clickhouse": _probe_label(clickhouse_ok),
+            "postgres": _probe_label(postgres_ok),
         }
-        return JSONResponse(status_code=200 if redis_ok and postgres_ok else 503, content=body)
+        if getattr(request.app.state, "partition_mismatch", False):
+            body["status"] = "not_ready"
+            body["reason"] = "partition_mismatch"
+            return JSONResponse(status_code=503, content=body)
+        initialized = not getattr(request.app.state, "store_uninitialized", False)
+        if redis_ok and initialized:
+            body["status"] = "ready"
+            body["mode"] = "normal"
+            return JSONResponse(status_code=200, content=body)
+        if clickhouse_ok:
+            body["status"] = "ready"
+            body["mode"] = "fallback"
+            return JSONResponse(status_code=200, content=body)
+        body["status"] = "not_ready"
+        return JSONResponse(status_code=503, content=body)
 
     @app.post(
         "/v1/features",

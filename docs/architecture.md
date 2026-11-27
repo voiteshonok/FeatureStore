@@ -169,8 +169,8 @@ flowchart TB
 | Failure | Behaviour |
 | --- | --- |
 | Kafka down | ingestion: `503 + Retry-After` to clients, no data loss accepted silently (ADR-006); consumers resume from committed offsets |
-| Redis down | features-api not ready (503); worker pauses without committing offsets and rebuilds windows from Kafka replay (ADR-002/003). Serving `fallback` from the offline store is the stage-5 path (ADR-013) |
+| Redis down | features-api `/ready` 200 `mode=fallback` and serves ClickHouse snapshots (ADR-023); gateway `/ready` stays 200. Worker pauses without committing offsets and rebuilds windows from Kafka replay (ADR-002/003) |
 | ClickHouse down | offline-writer keeps one batch in memory, retries insert with backoff, does not commit offsets; lag accumulates in Kafka. Online Redis path is unaffected (ADR-001, ADR-018). Evidence: `services/features/tests/test_offline_recovery.py`, `tests/e2e/test_stage4_offline.py` |
-| Postgres down | ingestion not ready (`/ready` 503); detection buffers via consumer lag |
+| Postgres down | features-api stays ready (`mode=normal` when Redis is up; `postgres` is informational). Gateway `/ready` stays 200. Ingestion `/ready` is 503; operator login and detection paths that need Postgres degrade; detection buffers via consumer lag |
 | features down | gateway returns degraded response after timeout; detection lags, catches up from topic |
 | duplicate/replayed events | idempotency store at ingestion; idempotent handlers downstream (ADR-003) |

@@ -35,7 +35,7 @@ def _healthy_bundle(*, prom_ok: bool = True, worker_lag: int | None = 0) -> Prob
                 service="features-api",
                 status="up",
                 checked_at=now,
-                deps={"redis": "up", "postgres": "up"},
+                deps={"redis": "up", "postgres": "up", "clickhouse": "up"},
             ),
             "detection": ReadyProbe(
                 service="detection",
@@ -71,8 +71,54 @@ def test_build_snapshot_normal_mode() -> None:
     assert event.mode == "normal"
     assert len(event.components) == 10
     assert _by_name(event)["Redis"].status == "up"
-    assert _by_name(event)["ClickHouse"].status == "unknown"
+    assert _by_name(event)["ClickHouse"].status == "up"
     assert _by_name(event)["features-worker"].lag == 0
+
+
+def test_clickhouse_down_from_features_ready() -> None:
+    bundle = _healthy_bundle()
+    now = _at()
+    ready = dict(bundle.ready)
+    ready["features-api"] = ReadyProbe(
+        service="features-api",
+        status="up",
+        checked_at=now,
+        deps={"redis": "up", "postgres": "up", "clickhouse": "down"},
+    )
+    event = build_snapshot(
+        ProbeBundle(
+            checked_at=now,
+            gateway_status="up",
+            ready=ready,
+            workers=bundle.workers,
+            prom_ok=True,
+        )
+    )
+    assert event.mode == "degraded"
+    assert _by_name(event)["ClickHouse"].status == "down"
+    assert _by_name(event)["Redis"].status == "up"
+
+
+def test_clickhouse_unknown_without_features_dep() -> None:
+    bundle = _healthy_bundle()
+    now = _at()
+    ready = dict(bundle.ready)
+    ready["features-api"] = ReadyProbe(
+        service="features-api",
+        status="up",
+        checked_at=now,
+        deps={"redis": "up", "postgres": "up"},
+    )
+    event = build_snapshot(
+        ProbeBundle(
+            checked_at=now,
+            gateway_status="up",
+            ready=ready,
+            workers=bundle.workers,
+            prom_ok=True,
+        )
+    )
+    assert _by_name(event)["ClickHouse"].status == "unknown"
 
 
 def test_redis_down_sets_degraded() -> None:
@@ -83,7 +129,7 @@ def test_redis_down_sets_degraded() -> None:
         service="features-api",
         status="down",
         checked_at=now,
-        deps={"redis": "down", "postgres": "up"},
+        deps={"redis": "down", "postgres": "up", "clickhouse": "up"},
     )
     event = build_snapshot(
         ProbeBundle(

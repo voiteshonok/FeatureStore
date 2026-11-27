@@ -22,10 +22,11 @@ stage 5 the same channel will carry a `fallback` degradation mode
   Prometheus `up` and consumer-lag gauges (`features_consumer_lag`,
   `offline_consumer_lag`) every 5 s. Prometheus moves into the default compose
   stack (no longer `obs`-only).
-- **Infra status** (Kafka, Redis, PostgreSQL) is taken from `/ready` JSON bodies
-  of services that already probe those stores. The gateway never opens
-  connections to foreign stores. ClickHouse has no `/ready` reporter today →
-  status stays `unknown` until a probe exists without direct gateway access.
+- **Infra status** (Kafka, Redis, PostgreSQL, ClickHouse) is taken from `/ready`
+  JSON bodies of services that already probe those stores. The gateway never
+  opens connections to foreign stores. ClickHouse comes from features-api
+  `/ready.clickhouse` (ADR-023); without that field the component stays
+  `unknown`.
 - **SSE** `GET /v1/stream/system`: event `snapshot` on connect, event `change`
   only when a status flips or lag crosses 1000. Field `mode` is `normal` or
   `degraded` (any `down`); `fallback` follows features-api readiness in

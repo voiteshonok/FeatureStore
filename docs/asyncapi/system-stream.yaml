@@ -5,6 +5,9 @@ info:
   description: |
     Server-Sent Events on GET /v1/stream/system (ADR-022).
     OpenAPI does not describe this stream; schemas match libs/schemas.stream.
+    Infra components Kafka/Redis/PostgreSQL/ClickHouse are derived from service
+    GET /ready JSON bodies. ClickHouse status is features-api `/ready.clickhouse`
+    (no direct gateway connection to ClickHouse).
 channels:
   streamSystem:
     address: /v1/stream/system

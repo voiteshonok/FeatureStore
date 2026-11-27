@@ -24,7 +24,7 @@ COMPONENT_ORDER: tuple[ComponentName, ...] = (
     "ClickHouse",
 )
 
-DepKey = Literal["kafka", "redis", "postgres"]
+DepKey = Literal["kafka", "redis", "postgres", "clickhouse"]
 
 
 @dataclass(frozen=True)
@@ -153,7 +153,7 @@ def build_snapshot(bundle: ProbeBundle) -> SystemStreamEvent:
         ),
         "ClickHouse": ComponentState(
             name="ClickHouse",
-            status="unknown",
+            status=_dep_status(ready, "clickhouse", "features-api"),
             checked_at=at,
             lag=None,
         ),

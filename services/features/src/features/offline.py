@@ -203,7 +203,7 @@ class OfflineWriter:
             sleep,
         )
         try:
-            client = await cls._open_clickhouse(settings)
+            client = await cls._retry_open_clickhouse(settings, sleep)
         except Exception:
             await _quiet(consumer.stop)
             raise
@@ -225,6 +225,22 @@ class OfflineWriter:
             password=settings.clickhouse_password,
             database=settings.clickhouse_db,
         )
+
+    @classmethod
+    async def _retry_open_clickhouse(cls, settings: Settings, sleep: Sleep) -> Any:
+        """Open ClickHouse with the same backoff as Kafka start."""
+        holder: dict[str, Any] = {}
+
+        async def _once() -> None:
+            holder["client"] = await cls._open_clickhouse(settings)
+
+        await cls._retry_static(
+            _once,
+            "clickhouse connection failed",
+            settings,
+            sleep,
+        )
+        return holder["client"]
 
     async def aclose(self) -> None:
         """Stop Kafka and close ClickHouse. A second call does nothing."""

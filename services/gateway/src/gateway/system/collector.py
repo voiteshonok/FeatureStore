@@ -33,6 +33,7 @@ _DEP_MAP = {
     "redis": "redis",
     "postgres": "postgres",
     "postgresql": "postgres",
+    "clickhouse": "clickhouse",
 }
 
 Sleep = Callable[[float], Awaitable[None]]
@@ -180,7 +181,7 @@ class SystemCollector:
             logging.getLogger("gateway").warning("%s ready failed", service)
             return ReadyProbe(service=service, status="down", checked_at=now, deps={})
         status: ComponentStatus = "up" if response.status_code == 200 else "down"
-        deps: dict[Literal["kafka", "redis", "postgres"], ComponentStatus] = {}
+        deps: dict[Literal["kafka", "redis", "postgres", "clickhouse"], ComponentStatus] = {}
         try:
             body = response.json()
         except ValueError:

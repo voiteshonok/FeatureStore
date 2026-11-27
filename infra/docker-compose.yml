@@ -213,6 +213,7 @@ services:
       context: ..
       dockerfile: services/features/Dockerfile
     command: ["python", "-m", "features.offline"]
+    restart: unless-stopped
     environment:
       KAFKA_BOOTSTRAP: kafka:9092
       CLICKHOUSE_URL: http://clickhouse:8123

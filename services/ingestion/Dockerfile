@@ -8,12 +8,17 @@ ENV UV_COMPILE_BYTECODE=1 \
     UV_PYTHON_DOWNLOADS=never
 
 COPY pyproject.toml uv.lock ./
-COPY libs libs
-COPY services services
-COPY simulator simulator
-COPY experiments/baseline experiments/baseline
+COPY libs/schemas/pyproject.toml libs/schemas/pyproject.toml
+COPY services/ingestion/pyproject.toml services/ingestion/pyproject.toml
 
-RUN uv sync --frozen --package ingestion --no-dev --no-editable
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv sync --frozen --package ingestion --no-dev --no-install-workspace
+
+COPY libs/schemas libs/schemas
+COPY services/ingestion services/ingestion
+
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv sync --frozen --package ingestion --no-dev --no-editable
 
 FROM python:3.12-slim-bookworm
 

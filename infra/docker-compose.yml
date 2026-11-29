@@ -1,5 +1,14 @@
+x-service-defaults: &service-defaults
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options:
+      max-size: "20m"
+      max-file: "3"
+
 services:
   kafka:
+    <<: *service-defaults
     image: apache/kafka:3.9.0
     hostname: kafka
     ports:
@@ -37,9 +46,14 @@ services:
       resources:
         limits:
           memory: 2g
+    networks:
+      data:
+        aliases:
+          - kafka
 
   redis:
-    image: redis:8
+    <<: *service-defaults
+    image: redis:8.2
     command:
       [
         "redis-server",
@@ -68,8 +82,13 @@ services:
       resources:
         limits:
           memory: 3g
+    networks:
+      data:
+        aliases:
+          - redis
 
   clickhouse:
+    <<: *service-defaults
     image: clickhouse/clickhouse-server:25.3
     ports:
       - "127.0.0.1:8123:8123"
@@ -102,8 +121,13 @@ services:
       resources:
         limits:
           memory: 4g
+    networks:
+      data:
+        aliases:
+          - clickhouse
 
   postgres:
+    <<: *service-defaults
     image: postgres:17
     ports:
       - "127.0.0.1:5432:5432"
@@ -143,11 +167,17 @@ services:
       resources:
         limits:
           memory: 8g
+    networks:
+      data:
+        aliases:
+          - postgres
 
   ingestion:
+    <<: *service-defaults
     build:
       context: ..
       dockerfile: services/ingestion/Dockerfile
+    image: featurestore/ingestion:${IMAGE_TAG:-dev}
     ports:
       - "127.0.0.1:8000:8000"
     environment:
@@ -177,11 +207,16 @@ services:
       resources:
         limits:
           memory: 512m
+    networks:
+      - app
+      - data
 
   features-worker:
+    <<: *service-defaults
     build:
       context: ..
       dockerfile: services/features/Dockerfile
+    image: featurestore/features-worker:${IMAGE_TAG:-dev}
     environment:
       KAFKA_BOOTSTRAP: kafka:9092
       REDIS_URL: redis://:${REDIS_PASSWORD:?run make secret}@redis:6379/0
@@ -207,13 +242,17 @@ services:
       resources:
         limits:
           memory: 512m
+    networks:
+      - app
+      - data
 
   features-offline:
+    <<: *service-defaults
     build:
       context: ..
       dockerfile: services/features/Dockerfile
+    image: featurestore/features-offline:${IMAGE_TAG:-dev}
     command: ["python", "-m", "features.offline"]
-    restart: unless-stopped
     environment:
       KAFKA_BOOTSTRAP: kafka:9092
       CLICKHOUSE_URL: http://clickhouse:8123
@@ -246,11 +285,16 @@ services:
       resources:
         limits:
           memory: 512m
+    networks:
+      - app
+      - data
 
   features-api:
+    <<: *service-defaults
     build:
       context: ..
       dockerfile: services/features/Dockerfile.api
+    image: featurestore/features-api:${IMAGE_TAG:-dev}
     ports:
       - "127.0.0.1:8001:8001"
     environment:
@@ -264,11 +308,6 @@ services:
       CLICKHOUSE_DB: ${CLICKHOUSE_DB:-featurestore}
       CLICKHOUSE_READ_USER: svc_features_read
       CLICKHOUSE_READ_PASSWORD: ${SVC_FEATURES_READ_PASSWORD:?run make secret}
-    logging:
-      driver: json-file
-      options:
-        max-size: "50m"
-        max-file: "3"
     depends_on:
       clickhouse:
         condition: service_started
@@ -294,11 +333,16 @@ services:
       resources:
         limits:
           memory: 1g
+    networks:
+      - app
+      - data
 
   detection:
+    <<: *service-defaults
     build:
       context: ..
       dockerfile: services/detection/Dockerfile
+    image: featurestore/detection:${IMAGE_TAG:-dev}
     ports:
       - "127.0.0.1:8002:8002"
     environment:
@@ -326,11 +370,16 @@ services:
       resources:
         limits:
           memory: 512m
+    networks:
+      - app
+      - data
 
   gateway:
+    <<: *service-defaults
     build:
       context: ..
       dockerfile: services/gateway/Dockerfile
+    image: featurestore/gateway:${IMAGE_TAG:-dev}
     ports:
       - "8080:8080"
     environment:
@@ -369,11 +418,17 @@ services:
       resources:
         limits:
           memory: 512m
+    networks:
+      - edge
+      - app
+      - data
 
   dashboard:
+    <<: *service-defaults
     build:
       context: ..
       dockerfile: dashboard/Dockerfile
+    image: featurestore/dashboard:${IMAGE_TAG:-dev}
     ports:
       - "8081:8080"
     depends_on:
@@ -397,12 +452,16 @@ services:
       resources:
         limits:
           memory: 256m
+    networks:
+      - edge
 
   baseline-writer:
+    <<: *service-defaults
     profiles: ["baseline"]
     build:
       context: ..
       dockerfile: experiments/baseline/Dockerfile
+    image: featurestore/baseline-writer:${IMAGE_TAG:-dev}
     environment:
       KAFKA_BOOTSTRAP: kafka:9092
       DATABASE_URL: postgresql://svc_baseline:${SVC_BASELINE_PASSWORD:?run make secret}@postgres:5432/${POSTGRES_DB:-featurestore}
@@ -428,12 +487,17 @@ services:
       resources:
         limits:
           memory: 512m
+    networks:
+      - app
+      - data
 
   baseline-api:
+    <<: *service-defaults
     profiles: ["baseline"]
     build:
       context: ..
       dockerfile: experiments/baseline/Dockerfile.api
+    image: featurestore/baseline-api:${IMAGE_TAG:-dev}
     ports:
       - "127.0.0.1:8003:8003"
     environment:
@@ -461,8 +525,12 @@ services:
       resources:
         limits:
           memory: 512m
+    networks:
+      - app
+      - data
 
   prometheus:
+    <<: *service-defaults
     image: prom/prometheus:v3.16.0
     ports:
       - "127.0.0.1:9090:9090"
@@ -487,12 +555,15 @@ services:
       resources:
         limits:
           memory: 512m
+    networks:
+      - app
 
   simulator:
     profiles: ["sim"]
     build:
       context: ..
       dockerfile: simulator/Dockerfile
+    image: featurestore/simulator:${IMAGE_TAG:-dev}
     depends_on:
       ingestion:
         condition: service_healthy
@@ -507,6 +578,8 @@ services:
         "--url",
         "http://ingestion:8000",
       ]
+    networks:
+      - app
 
 secrets:
   hmac_key:
@@ -520,3 +593,8 @@ volumes:
   clickhouse-data:
   postgres-data:
   prometheus-data:
+
+networks:
+  edge: {}
+  app: {}
+  data: {}

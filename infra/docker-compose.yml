@@ -43,7 +43,7 @@ services:
           - kafka
 
   redis:
-    image: redis:8
+    image: redis:8.2
     command:
       [
         "redis-server",
@@ -164,6 +164,7 @@ services:
     build:
       context: ..
       dockerfile: services/ingestion/Dockerfile
+    image: featurestore/ingestion:${IMAGE_TAG:-dev}
     ports:
       - "127.0.0.1:8000:8000"
     environment:
@@ -201,6 +202,7 @@ services:
     build:
       context: ..
       dockerfile: services/features/Dockerfile
+    image: featurestore/features-worker:${IMAGE_TAG:-dev}
     environment:
       KAFKA_BOOTSTRAP: kafka:9092
       REDIS_URL: redis://:${REDIS_PASSWORD:?run make secret}@redis:6379/0
@@ -234,6 +236,7 @@ services:
     build:
       context: ..
       dockerfile: services/features/Dockerfile
+    image: featurestore/features-offline:${IMAGE_TAG:-dev}
     command: ["python", "-m", "features.offline"]
     restart: unless-stopped
     environment:
@@ -276,6 +279,7 @@ services:
     build:
       context: ..
       dockerfile: services/features/Dockerfile.api
+    image: featurestore/features-api:${IMAGE_TAG:-dev}
     ports:
       - "127.0.0.1:8001:8001"
     environment:
@@ -327,6 +331,7 @@ services:
     build:
       context: ..
       dockerfile: services/detection/Dockerfile
+    image: featurestore/detection:${IMAGE_TAG:-dev}
     ports:
       - "127.0.0.1:8002:8002"
     environment:
@@ -362,6 +367,7 @@ services:
     build:
       context: ..
       dockerfile: services/gateway/Dockerfile
+    image: featurestore/gateway:${IMAGE_TAG:-dev}
     ports:
       - "8080:8080"
     environment:
@@ -409,6 +415,7 @@ services:
     build:
       context: ..
       dockerfile: dashboard/Dockerfile
+    image: featurestore/dashboard:${IMAGE_TAG:-dev}
     ports:
       - "8081:8080"
     depends_on:
@@ -440,6 +447,7 @@ services:
     build:
       context: ..
       dockerfile: experiments/baseline/Dockerfile
+    image: featurestore/baseline-writer:${IMAGE_TAG:-dev}
     environment:
       KAFKA_BOOTSTRAP: kafka:9092
       DATABASE_URL: postgresql://svc_baseline:${SVC_BASELINE_PASSWORD:?run make secret}@postgres:5432/${POSTGRES_DB:-featurestore}
@@ -474,6 +482,7 @@ services:
     build:
       context: ..
       dockerfile: experiments/baseline/Dockerfile.api
+    image: featurestore/baseline-api:${IMAGE_TAG:-dev}
     ports:
       - "127.0.0.1:8003:8003"
     environment:
@@ -538,6 +547,7 @@ services:
     build:
       context: ..
       dockerfile: simulator/Dockerfile
+    image: featurestore/simulator:${IMAGE_TAG:-dev}
     depends_on:
       ingestion:
         condition: service_healthy

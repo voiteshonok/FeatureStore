@@ -8,12 +8,17 @@ ENV UV_COMPILE_BYTECODE=1 \
     UV_PYTHON_DOWNLOADS=never
 
 COPY pyproject.toml uv.lock ./
-COPY libs libs
-COPY services services
-COPY simulator simulator
-COPY experiments/baseline experiments/baseline
+COPY libs/schemas/pyproject.toml libs/schemas/pyproject.toml
+COPY simulator/pyproject.toml simulator/pyproject.toml
 
-RUN uv sync --frozen --package simulator --no-dev --no-editable \
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv sync --frozen --package simulator --no-dev --no-install-workspace
+
+COPY libs/schemas libs/schemas
+COPY simulator simulator
+
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv sync --frozen --package simulator --no-dev --no-editable \
     && /app/.venv/bin/python -c "import simulator.config, pathlib; path = pathlib.Path(simulator.config.__file__).with_name('profile.yaml'); assert path.is_file(), path"
 
 FROM python:3.12-slim-bookworm

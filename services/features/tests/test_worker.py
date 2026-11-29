@@ -661,3 +661,15 @@ async def test_consume_getmany_processes_queued_record() -> None:
 
     assert writer.counters.applied == 1
     assert len(consumer.commits) == 1
+
+
+@pytest.mark.asyncio
+async def test_partitions_revoked_increments_rebalances() -> None:
+    redis = FakeAsyncRedis(decode_responses=True)
+    await seed_store_meta(redis)
+    metrics = worker_metrics(CollectorRegistry())
+    writer = _writer(redis, metrics=metrics)
+
+    await WatermarkSeek(writer).on_partitions_revoked({TopicPartition(TOPIC, 0)})
+
+    assert metrics.registry.get_sample_value("features_worker_rebalances_total") == 1.0

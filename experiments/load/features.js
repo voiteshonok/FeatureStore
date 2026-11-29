@@ -28,7 +28,21 @@ const err503 = new Counter("err_503");
 const errTimeout = new Counter("err_timeout");
 const errOther = new Counter("err_other");
 
+const sourceOnline = new Counter("feat_source_online");
+const sourceFallback = new Counter("feat_source_fallback");
+const sourceNone = new Counter("feat_source_none");
+const sourceOther = new Counter("feat_source_other");
+
+const statusFresh = new Counter("feat_status_fresh");
+const statusStale = new Counter("feat_status_stale");
+const statusFallback = new Counter("feat_status_fallback");
+const statusDefault = new Counter("feat_status_default");
+const statusOther = new Counter("feat_status_other");
+const respNonFresh = new Counter("feat_resp_non_fresh");
+const respFreshOnly = new Counter("feat_resp_fresh_only");
+
 const smoke = __ENV.SMOKE === "1";
+const failuresMode = __ENV.MODE === "failures";
 const targetName = __ENV.TARGET || "";
 if (!(targetName in TARGETS)) {
   fail(`TARGET must be one of: ${Object.keys(TARGETS).join(", ")}`);
@@ -58,7 +72,7 @@ const thresholds = {
   http_req_failed: ["rate<0.001"],
   checks: ["rate>0.999"],
 };
-if (!smoke && targetName !== "baseline") {
+if (!smoke && !failuresMode && targetName !== "baseline") {
   thresholds.http_req_duration = ["p(99)<20", "p(50)<5"];
 }
 
@@ -119,6 +133,51 @@ function classifyError(res, checksOk) {
   }
 }
 
+function recordSource(res) {
+  const raw = res.headers["X-Feature-Source"] || res.headers["x-feature-source"] || "";
+  const source = String(raw).toLowerCase();
+  if (source === "online") {
+    sourceOnline.add(1);
+  } else if (source === "fallback") {
+    sourceFallback.add(1);
+  } else if (source === "none") {
+    sourceNone.add(1);
+  } else if (res.status === 200) {
+    sourceOther.add(1);
+  }
+}
+
+function recordStatuses(features) {
+  let anyNonFresh = false;
+  for (const name of CATALOG) {
+    const entry = features[name];
+    if (!entry || typeof entry !== "object") {
+      continue;
+    }
+    const status = entry.status;
+    if (status === "fresh") {
+      statusFresh.add(1);
+    } else if (status === "stale") {
+      statusStale.add(1);
+      anyNonFresh = true;
+    } else if (status === "fallback") {
+      statusFallback.add(1);
+      anyNonFresh = true;
+    } else if (status === "default") {
+      statusDefault.add(1);
+      anyNonFresh = true;
+    } else {
+      statusOther.add(1);
+      anyNonFresh = true;
+    }
+  }
+  if (anyNonFresh) {
+    respNonFresh.add(1);
+  } else {
+    respFreshOnly.add(1);
+  }
+}
+
 export default function () {
   const row = Math.random() < 0.95 ? pickKnown() : pickUnknown();
   const headers = { "Content-Type": "application/json" };
@@ -133,6 +192,7 @@ export default function () {
     lon: row.lon,
   });
   const res = http.post(url, body, { headers });
+  let features = null;
   const checksOk = check(res, {
     "status is 200": (r) => r.status === 200,
     "catalog features present": (r) => {
@@ -145,7 +205,7 @@ export default function () {
       } catch (_) {
         return false;
       }
-      const features = payload && payload.features;
+      features = payload && payload.features;
       if (!features || typeof features !== "object") {
         return false;
       }
@@ -158,6 +218,12 @@ export default function () {
       return true;
     },
   });
+  if (res.status === 200) {
+    recordSource(res);
+    if (features) {
+      recordStatuses(features);
+    }
+  }
   if (!checksOk || res.status !== 200) {
     classifyError(res, checksOk);
   }

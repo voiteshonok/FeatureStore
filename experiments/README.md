@@ -1,6 +1,19 @@
 # Experiments
 
-Measurement packs for diploma criteria K1/K2 and Redis memory (R4).
+Measurement packs for diploma criteria K1/K2, Redis memory (R4), and K3
+failure experiments (T5.10).
+
+## Failure experiments / K3 (`make exp-failure`)
+
+See [`failures/README.md`](failures/README.md). Default load **L = 50 RPS**
+(ladder 20261118; F7 VALID pack not available yet). Fast windows by default
+(10s / 20s / 10s); core matrix skips delay faults (~10 min with `SKIP_SETUP=1`).
+
+```bash
+make exp-failure C=redis F=stop
+SKIP_SETUP=1 make exp-failures-all
+# formal 10m fault: DURATION=600 BASELINE_S=120 RECOVERY_S=180 …
+```
 
 **Do not use** [`results/20261117-k1-k2/`](results/20261117-k1-k2/) for diploma
 numbers: that pack is marked `validity: INVALID` (pipeline failure under read

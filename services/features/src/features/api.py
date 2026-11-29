@@ -73,6 +73,9 @@ _FEATURE_SOURCE = {
 }
 _LOG_FIELDS = (
     "request_id",
+    "reason",
+    "component",
+    "statuses",
     "card_token",
     "merchant_id",
     "ts",

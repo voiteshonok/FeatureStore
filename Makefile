@@ -4,7 +4,7 @@ PROFILES := --profile baseline --profile sim
 KAFKA_BOOTSTRAP := localhost:9092
 KAFKA_TOPICS := /opt/kafka/bin/kafka-topics.sh
 
-.PHONY: up down logs ps topics secret lint typecheck test test-int test-e2e clean openapi docs-lint docs-build docs-mock pan-scan audit obs-up baseline-up backfill demo exp-k1k2 exp-k1k2-short exp-ladder
+.PHONY: up down logs ps topics secret lint typecheck test test-int test-e2e clean openapi docs-lint docs-build docs-mock pan-scan audit obs-up baseline-up backfill demo exp-k1k2 exp-k1k2-short exp-ladder exp-failure exp-failures-all
 
 up:
 	$(COMPOSE) up -d --wait kafka postgres redis clickhouse
@@ -53,6 +53,31 @@ exp-k1k2-short:
 exp-ladder:
 	PATH="$(HOME)/.local/bin:$(PATH)" PYTHONPATH=experiments/k1_k2 \
 		uv run python experiments/k1_k2/ladder.py
+
+# T5.10 failure experiment. Fast defaults: 10s / 20s / 10s (~10 min for core matrix).
+# Formal pack: DURATION=600 BASELINE_S=120 RECOVERY_S=180 make exp-failure C=redis F=stop
+exp-failure:
+	@test -n "$(C)" || (echo "set C=redis|clickhouse|kafka|online-writer" >&2; exit 1)
+	@test -n "$(F)" || (echo "set F=stop|pause|delay" >&2; exit 1)
+	set -a && . infra/.env && set +a && \
+	PATH="$(HOME)/.local/bin:$(PATH)" PYTHONPATH=experiments \
+		uv run python -m failures.run \
+		--component "$(C)" --fault "$(F)" \
+		--rps $(or $(RPS),50) \
+		--duration $(or $(DURATION),20) \
+		--baseline $(or $(BASELINE_S),10) \
+		--recovery $(or $(RECOVERY_S),10) \
+		--seed $(or $(SEED),42)
+
+exp-failures-all:
+	set -a && . infra/.env && set +a && \
+	PATH="$(HOME)/.local/bin:$(PATH)" PYTHONPATH=experiments \
+		uv run python -m failures.run --all --core \
+		--rps $(or $(RPS),50) \
+		--duration $(or $(DURATION),20) \
+		--baseline $(or $(BASELINE_S),10) \
+		--recovery $(or $(RECOVERY_S),10) \
+		--seed $(or $(SEED),42)
 
 down:
 	$(COMPOSE) $(PROFILES) down

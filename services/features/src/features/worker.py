@@ -803,6 +803,7 @@ class WatermarkSeek(ConsumerRebalanceListener):  # type: ignore[misc]
     async def on_partitions_revoked(self, revoked: object) -> None:
         """Drop any held record; offsets are committed per record (F4 / T5.8)."""
         _ = revoked
+        self._writer.metrics.rebalances.inc()
         self._writer.discard_held_on_revoke()
 
     async def on_partitions_assigned(self, assigned: set[TopicPartition]) -> None:

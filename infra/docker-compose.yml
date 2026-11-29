@@ -37,6 +37,10 @@ services:
       resources:
         limits:
           memory: 2g
+    networks:
+      data:
+        aliases:
+          - kafka
 
   redis:
     image: redis:8
@@ -68,6 +72,10 @@ services:
       resources:
         limits:
           memory: 3g
+    networks:
+      data:
+        aliases:
+          - redis
 
   clickhouse:
     image: clickhouse/clickhouse-server:25.3
@@ -102,6 +110,10 @@ services:
       resources:
         limits:
           memory: 4g
+    networks:
+      data:
+        aliases:
+          - clickhouse
 
   postgres:
     image: postgres:17
@@ -143,6 +155,10 @@ services:
       resources:
         limits:
           memory: 8g
+    networks:
+      data:
+        aliases:
+          - postgres
 
   ingestion:
     build:
@@ -177,6 +193,9 @@ services:
       resources:
         limits:
           memory: 512m
+    networks:
+      - app
+      - data
 
   features-worker:
     build:
@@ -207,6 +226,9 @@ services:
       resources:
         limits:
           memory: 512m
+    networks:
+      - app
+      - data
 
   features-offline:
     build:
@@ -246,6 +268,9 @@ services:
       resources:
         limits:
           memory: 512m
+    networks:
+      - app
+      - data
 
   features-api:
     build:
@@ -294,6 +319,9 @@ services:
       resources:
         limits:
           memory: 1g
+    networks:
+      - app
+      - data
 
   detection:
     build:
@@ -326,6 +354,9 @@ services:
       resources:
         limits:
           memory: 512m
+    networks:
+      - app
+      - data
 
   gateway:
     build:
@@ -369,6 +400,10 @@ services:
       resources:
         limits:
           memory: 512m
+    networks:
+      - edge
+      - app
+      - data
 
   dashboard:
     build:
@@ -397,6 +432,8 @@ services:
       resources:
         limits:
           memory: 256m
+    networks:
+      - edge
 
   baseline-writer:
     profiles: ["baseline"]
@@ -428,6 +465,9 @@ services:
       resources:
         limits:
           memory: 512m
+    networks:
+      - app
+      - data
 
   baseline-api:
     profiles: ["baseline"]
@@ -461,6 +501,9 @@ services:
       resources:
         limits:
           memory: 512m
+    networks:
+      - app
+      - data
 
   prometheus:
     image: prom/prometheus:v3.16.0
@@ -487,6 +530,8 @@ services:
       resources:
         limits:
           memory: 512m
+    networks:
+      - app
 
   simulator:
     profiles: ["sim"]
@@ -507,6 +552,8 @@ services:
         "--url",
         "http://ingestion:8000",
       ]
+    networks:
+      - app
 
 secrets:
   hmac_key:
@@ -520,3 +567,8 @@ volumes:
   clickhouse-data:
   postgres-data:
   prometheus-data:
+
+networks:
+  edge: {}
+  app: {}
+  data: {}

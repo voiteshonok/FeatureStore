@@ -4,7 +4,7 @@ PROFILES := --profile baseline --profile sim
 KAFKA_BOOTSTRAP := localhost:9092
 KAFKA_TOPICS := /opt/kafka/bin/kafka-topics.sh
 
-.PHONY: up down logs ps topics secret lint typecheck test test-int test-e2e clean openapi docs-lint docs-build docs-mock pan-scan audit obs-up baseline-up backfill demo exp-k1k2 exp-k1k2-short exp-ladder exp-failure exp-failures-all
+.PHONY: up down logs ps topics secret lint typecheck test test-int test-e2e clean openapi docs-lint docs-build docs-mock pan-scan audit obs-up baseline-up backfill demo exp-k1k2 exp-k1k2-short exp-ladder exp-failure exp-failures-all chaos-redis-stop chaos-redis-start chaos-redis-flush
 
 up:
 	$(COMPOSE) up -d --wait kafka postgres redis clickhouse
@@ -130,7 +130,8 @@ test-int:
 	uv run pytest -m integration
 
 test-e2e:
-	uv run pytest -m e2e --no-cov
+	# FLUSHALL suite is destructive; nightly runs it last with E2E_FLUSHALL_DOWN=1.
+	uv run pytest -m e2e --no-cov --ignore=tests/e2e/test_zz_stage5_flushall.py
 
 openapi:
 	uv run python -c "from ingestion.app import export_openapi; export_openapi('docs/openapi/ingestion.json')"
@@ -157,6 +158,18 @@ pan-scan:
 audit:
 	uv export --frozen --no-dev --no-emit-workspace -o /tmp/featurestore-reqs.txt
 	uvx pip-audit -r /tmp/featurestore-reqs.txt
+
+# Stage-5 degradation demo (T5.11). Dashboard shows Fallback mode within ~10 s.
+chaos-redis-stop:
+	$(COMPOSE) stop redis
+
+chaos-redis-start:
+	$(COMPOSE) start redis
+	$(COMPOSE) up -d --no-deps features-worker features-api
+
+chaos-redis-flush:
+	set -a && . infra/.env && set +a && \
+	$(COMPOSE) exec -T redis redis-cli -a "$$REDIS_PASSWORD" --no-auth-warning FLUSHALL
 
 clean:
 	$(COMPOSE) $(PROFILES) down -v

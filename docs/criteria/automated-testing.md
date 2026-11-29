@@ -172,6 +172,9 @@ Static checks run with the same commands as CI: `make lint typecheck audit`,
 | Backfill of history through the real ingestion window | `tests/e2e/test_stage3_backfill.py` |
 | ClickHouse outage under traffic: Redis stays fresh, offline catches up with no loss or duplicates | `tests/e2e/test_stage4_offline.py`, `services/features/tests/test_offline_recovery.py` |
 | Component failure visible in the system stream within 10 s (US-6.2) | `tests/e2e/test_stage7_system_stream.py` |
+| Redis stop → gateway serves `fallback`, `/ready` and system stream `mode=fallback`; recover to online ≤10 s (stage 5) | `tests/e2e/test_stage5_fallback.py`, Playwright `dashboard/e2e/fallback.spec.ts` |
+| Failure-injection K3 packs (Redis/ClickHouse/Kafka/writer) | `experiments/results/20261127-failures/summary.md`, `make exp-failure` |
+| FLUSHALL → `store_uninitialized` fallback (tears the stack down) | `tests/e2e/test_zz_stage5_flushall.py` |
 | Asynchronous workflows and message queues | consumer and publisher tests on real Kafka in `services/*/tests/*integration*.py` |
 | Database "migrations" | schema is created only by versioned init scripts; `libs/schemas/tests/test_infra.py` applies them to a clean PostgreSQL and ClickHouse and checks roles and grants |
 
@@ -196,9 +199,9 @@ Static checks run with the same commands as CI: `make lint typecheck audit`,
 
 ## Known gaps and justification
 
-- **Fallback and rebuild are not tested** because they are not implemented yet
-  (stages 5–6: degradation and recovery). Their acceptance tests are specified
-  in the design document and will be added with the code.
+- **Redis rebuild / parity after FLUSHALL (stage 6, K4/K5)** is not closed yet:
+  e2e covers the uninitialized-store fallback path, but full replay rebuild
+  remains stage 6.
 - **`impossible_travel` rule** is disabled (on-demand features are not in the
   snapshot, ADR-013), so it has no alert-path test.
 - **e2e runs nightly, not on every PR**: a full Compose build plus two minutes
@@ -212,12 +215,12 @@ Static checks run with the same commands as CI: `make lint typecheck audit`,
 
 ## Recommendations
 
-1. Add stage 5–6 tests: Redis stop under load → `fallback` with correct values
-   (K3), flush + rebuild → 100% parity (K4, K5).
+1. Add stage-6 rebuild e2e: flush + replay → 100% parity (K4, K5) and a
+   non-destructive alternative to `test_zz_stage5_flushall.py`'s `down -v`.
 2. Run mutation testing (`mutmut`) on `features/windows.py` and `apply.lua`
    wrappers — the code where a wrong boundary is most costly.
 3. Add contract tests for the SSE events against `docs/asyncapi/*.yaml`.
-4. Raise the coverage gate to 80% once stages 5–6 land.
+4. Raise the coverage gate to 80% once stage 6 lands.
 5. Publish CI status badges in the README and keep the nightly e2e history as
    stability evidence.
 

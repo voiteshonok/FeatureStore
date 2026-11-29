@@ -33,7 +33,7 @@ export interface paths {
         };
         /**
          * Ready
-         * @description Features and detection each answer /health within one second. 503 uses the same body with status not_ready.
+         * @description The gateway process can serve requests (ADR-023). Features and detection are probed for the body only; a down upstream does not change the status code.
          */
         get: operations["ready_ready_get"];
         put?: never;
@@ -279,14 +279,14 @@ export interface components {
         };
         /**
          * ReadyBody
-         * @description ``GET /ready`` body.
+         * @description ``GET /ready`` body. Upstream fields are informational (ADR-023).
          */
         ReadyBody: {
             /**
              * Status
-             * @enum {string}
+             * @constant
              */
-            status: "ready" | "not_ready";
+            status: "ready";
             /**
              * Features
              * @enum {string}
@@ -718,7 +718,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Dependencies are up. */
+            /** @description Gateway can serve. Upstream fields are informational. */
             200: {
                 headers: {
                     /**
@@ -740,27 +740,6 @@ export interface operations {
                 };
             };
             500: components["responses"]["InternalError"];
-            /** @description A dependency is down. */
-            503: {
-                headers: {
-                    /**
-                     * @description Correlation id. Echoed from the request or generated when the header is empty.
-                     * @example 6f1c2a40-9b17-4e5a-8c31-0a6d4e8b7f22
-                     */
-                    "X-Request-ID"?: string;
-                    [name: string]: unknown;
-                };
-                content: {
-                    /**
-                     * @example {
-                     *       "status": "not_ready",
-                     *       "features": "down",
-                     *       "detection": "ok"
-                     *     }
-                     */
-                    "application/json": components["schemas"]["ReadyBody"];
-                };
-            };
         };
     };
     login_v1_auth_login_post: {

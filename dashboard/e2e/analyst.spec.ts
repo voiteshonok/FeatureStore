@@ -38,7 +38,7 @@ test("analyst takes and resolves a burst alert", async ({ page }) => {
     page
       .locator("a[href^='/alerts/']")
       .evaluateAll((nodes) => nodes.map((node) => node.getAttribute("href") ?? ""));
-  await expect.poll(async () => (await hrefs()).length).toBeGreaterThan(0);
+  // Fresh compose stands have an empty alert list; the burst below is the seed.
   const before = new Set(await hrefs());
   await burstCard();
   let fresh = "";

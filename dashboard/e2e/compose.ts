@@ -3,6 +3,9 @@ import path from "node:path";
 
 const root = path.resolve(process.cwd(), "..");
 
+/** Rotate cards so one open alert per rule+entity does not suppress later bursts. */
+let burstCardIndex = 0;
+
 export function compose(args: string[]): Promise<string> {
   return new Promise((resolve, reject) => {
     execFile(
@@ -20,17 +23,34 @@ export function compose(args: string[]): Promise<string> {
   });
 }
 
+/** Redis stop/start drops SCRIPT LOAD hashes; recreate workers after Redis is healthy. */
+export async function healOnline(): Promise<void> {
+  await compose(["start", "redis"]).catch(() => "");
+  await compose(["up", "-d", "--wait", "redis"]);
+  await compose([
+    "up",
+    "-d",
+    "--force-recreate",
+    "--no-deps",
+    "--wait",
+    "features-worker",
+    "features-api",
+  ]);
+}
+
 export async function burstCard(): Promise<void> {
+  await healOnline();
+  const cardIndex = String(burstCardIndex % 50);
+  burstCardIndex += 1;
   const stdout = await compose([
     "--profile",
     "sim",
     "run",
-    "--build",
     "--rm",
     "simulator",
     "burst",
     "--card-index",
-    "0",
+    cardIndex,
     "--count",
     "12",
     "--seed",

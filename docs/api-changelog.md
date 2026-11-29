@@ -11,6 +11,30 @@ filter. They are listed in this file. A breaking change adds `/v2/` and keeps
 `v1` for one release. During that release, responses on `v1` include a
 `Deprecation` header.
 
+## 2026-11-27 — Readiness without cascade (ADR-023)
+
+`GET /ready` on features-api returns `mode=normal` or `mode=fallback` with
+HTTP 200 when at least one store can serve; HTTP 503 only when Redis and
+ClickHouse are both down (or on a Kafka partition mismatch). Postgres is
+informational. Gateway `GET /ready` stays HTTP 200 whenever the gateway
+process can serve; upstream probe results remain in the body only.
+
+## 2026-11-27 — Degradation journal (US-3.4)
+
+Non-fresh `POST /v1/features` responses are logged once per request on
+`features.degradation` (`degraded_response`) with `request_id`, `reason`,
+`component`, and `statuses`. When the gateway sends a UUID `X-Request-ID`, that
+id is reused in the response body and the journal. Prometheus counter
+`features_degraded_responses_total{reason}` and alert `FeaturesFallbackActive`
+cover Redis-driven fallback. Body shape is unchanged.
+
+## 2026-11-26 — Feature source header
+
+`POST /v1/features` returns `X-Feature-Source` on HTTP 200. `online` means Redis
+served the vector. `fallback` means the value is the last ClickHouse snapshot
+(or a catalog default when that entity has none). `none` means both stores
+failed and every returned feature is `default`. The body shape is unchanged.
+
 ## 2026-11-22 — Feature lookup by one entity
 
 `POST /v1/features` accepts `card_token`, `merchant_id`, or both. At least one

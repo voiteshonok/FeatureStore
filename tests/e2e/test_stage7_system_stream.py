@@ -133,7 +133,7 @@ async def test_redis_stop_emits_change_within_10s() -> None:
                         continue
                     if _redis_status(payload) == "down":
                         saw_down = True
-                        assert payload.get("mode") == "degraded"
+                        assert payload.get("mode") == "fallback"
                         break
                 if saw_down:
                     break

@@ -155,7 +155,7 @@ Common mistakes (penalty list):
 | Insecure hashing | ✅ | bcrypt for passwords, HMAC-SHA-256 for PAN tokens |
 | Sensitive data in plain text | ✅ | PAN never stored (PAN scanner over all stores in CI e2e), password hashes only, JWT in httpOnly cookie |
 | Missing input validation | ✅ | Pydantic models with `extra="forbid"`, Luhn and range checks, parametrized SQL / ORM only |
-| Missing error handling, wrong status codes | ✅ | 401, 403, 404, 409, 422, 429, 503, 504 used as documented in OpenAPI and `docs/api-errors.md` |
+| Missing error handling, wrong status codes | ✅ | 401, 403, 404, 409, 422, 429, 503, 504 used as documented in OpenAPI and `docs/api-errors.md`; Redis outage returns HTTP 200 with `status=fallback` (ADR-023), not a silent wrong value |
 | Database inconsistency | ✅ | ORM models mirror DDL; integration tests run against the real init scripts |
 | Missing API documentation | ✅ | see row 6 above |
 | Inefficient queries | ✅ | keyset pagination with matching indexes (`40-alerts-ui.sql`), `selectinload` only where the detail view needs relations, Redis reads in one Lua call (ADR-016) |
@@ -183,6 +183,9 @@ Common mistakes (penalty list):
 - Services: `services/ingestion`, `services/features`, `services/detection`,
   `services/gateway`; shared contracts: `libs/schemas`
 - Error handling: `services/*/src/*/errors.py`, taxonomy in `docs/api-errors.md`
+- Degradation / K3: ADR-023 fallback serving; measured packs in
+  [`experiments/results/20261127-failures/summary.md`](../../experiments/results/20261127-failures/summary.md);
+  e2e `tests/e2e/test_stage5_fallback.py`
 - Auth: `services/gateway/src/gateway/auth/` (ADR-020)
 - ORM: `services/detection/src/detection/models/`, `repositories/` (ADR-019)
 - OpenAPI export: `make openapi` → `docs/openapi/`

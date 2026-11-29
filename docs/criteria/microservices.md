@@ -70,7 +70,7 @@ service.
 | 16 | Health/ready endpoints | ✅ | `/health` + `/ready` with per-dependency probes in every service; compose healthchecks gate startup |
 | 17 | Correlation-id logging | ✅ | `event_id` carried end-to-end (event → snapshot → alert); `X-Request-ID` at the gateway; single-line JSON logs, PAN-masked |
 | 18 | API gateway: single entry, routing, authn, rate limit | ✅ | services/gateway (ADR-008) |
-| 19 | Graceful degradation, partial results, correct codes, centralized error logging | ✅ | default/stale feature statuses (ADR-013); 503/429/409 paths; JSON error logs |
+| 19 | Graceful degradation, partial results, correct codes, centralized error logging | ✅ | fallback serving when Redis is down (ADR-023); default/stale statuses (ADR-013); degradation journal; K3 pack [`experiments/results/20261127-failures/summary.md`](../../experiments/results/20261127-failures/summary.md); 503/429/409 paths; JSON error logs |
 | 20 | Unit tests per service; integration for critical flows; contract tests | ✅ | unit tests in every service; contract tests in libs/schemas; e2e: tests/e2e/test_stage2.py, test_stage3_features.py |
 
 **Restrictions compliance:** no sync chains >3 (max is 2: client → gateway →
@@ -85,5 +85,5 @@ consumers and schema-level dedup instead, ADR-003) · not a folder-split monolit
 | Direction | Implemented |
 | --- | --- |
 | Asynchronous communication | Event-driven backbone (`transactions.raw`, `features.updates`); idempotent producer (ingestion); duplicate-safe apply via per-partition watermarks in one atomic Lua script (ADR-003); recovery seeks to the Redis watermark, and the committed offset stays for lag |
-| Resilience patterns | Timeout management + bounded retries (gateway); graceful degradation with explicit feature statuses (ADR-013); 503+Retry-After backpressure (ADR-006); freshness heartbeat separating "no traffic" from "writer down" |
+| Resilience patterns | Timeout management + bounded retries (gateway); circuit breaker + ClickHouse fallback (ADR-023); graceful statuses (ADR-013); K3 evidence in [`experiments/results/20261127-failures/summary.md`](../../experiments/results/20261127-failures/summary.md); 503+Retry-After backpressure (ADR-006); freshness heartbeat separating "no traffic" from "writer down" |
 | Observability (partial) | Correlation ids end-to-end, structured JSON logs, health/ready with per-dependency detail; Prometheus metrics on METRICS_PORT (ADR-014) |

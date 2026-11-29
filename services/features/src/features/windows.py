@@ -120,6 +120,11 @@ def watermark_key(partition: int) -> str:
     return f"wm:{partition}"
 
 
+def meta_key() -> str:
+    """Online-store init marker (ADR-023 / T5.7)."""
+    return "fs:meta"
+
+
 def geo_key(card_token: str) -> str:
     return f"geo:{card_token}"
 

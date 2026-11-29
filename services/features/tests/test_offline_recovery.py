@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import time
 from collections.abc import Awaitable, Callable
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import UUID, uuid4
@@ -227,6 +228,55 @@ async def _wait_caught_up(
         timeout_s=60,
         message=f"offline did not catch up to {expected_events} events with lag 0",
     )
+
+
+@pytest.mark.asyncio
+async def test_offline_survives_clickhouse_pause_beyond_max_poll(
+    recovery_kafka: KafkaService,
+    redis_url: str,
+    clickhouse_service: ClickHouseContainer,
+) -> None:
+    """max_poll_interval_ms=10s, ClickHouse paused 30s → catch-up exactly once (T5.8)."""
+    bootstrap = recovery_kafka.bootstrap
+    settings = replace(
+        _settings(bootstrap, clickhouse_service, redis_url),
+        max_poll_interval_ms=10_000,
+        offline_backoff_s=0.2,
+        offline_backoff_max_s=1.0,
+    )
+    metrics = offline_metrics(CollectorRegistry())
+    redis = Redis.from_url(redis_url, decode_responses=True)
+    await redis.flushdb()
+    admin = _admin_client(clickhouse_service)
+    online_task = asyncio.create_task(serve(settings), name="online-max-poll")
+    offline = await OfflineWriter.connect(settings, metrics=metrics)
+    offline_task = asyncio.create_task(offline.run(), name="offline-max-poll")
+    all_ids: set[UUID] = set()
+    try:
+        base = datetime.now(UTC).replace(microsecond=0)
+        warm = _make_events("mp-warm", _WARMUP, base)
+        all_ids.update(event.event_id for event in warm)
+        await _produce_raw(bootstrap, settings.raw_topic, warm)
+        await _wait_caught_up(admin, metrics, _WARMUP)
+
+        clickhouse_service.get_wrapped_container().pause()
+        held = _make_events("mp-hold", _N, base + timedelta(minutes=1))
+        all_ids.update(event.event_id for event in held)
+        for _event, partition, offset in await _produce_raw(bootstrap, settings.raw_topic, held):
+            await _wait_online_applied(redis, partition, offset, timeout_s=2.0)
+        await asyncio.sleep(30)
+        assert metrics.registry.get_sample_value("features_offline_paused") in (0, 1)
+        clickhouse_service.get_wrapped_container().unpause()
+        await _wait_caught_up(admin, metrics, _WARMUP + _N)
+        assert _event_ids_final(admin) == all_ids
+        assert _count_snapshots_final(admin) == 2 * (_WARMUP + _N)
+        assert metrics.registry.get_sample_value("features_offline_paused") == 0
+    finally:
+        await _stop_task(offline_task)
+        await offline.aclose()
+        await _stop_task(online_task)
+        await redis.aclose()
+        admin.close()
 
 
 @pytest.mark.asyncio

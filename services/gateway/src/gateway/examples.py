@@ -165,7 +165,7 @@ CATALOG_EXAMPLE: list[dict[str, Any]] = [
 
 HEALTH_EXAMPLE: dict[str, str] = {"status": "ok"}
 READY_OK: dict[str, str] = {"status": "ready", "features": "ok", "detection": "ok"}
-READY_DOWN: dict[str, str] = {"status": "not_ready", "features": "down", "detection": "ok"}
+READY_DEGRADED: dict[str, str] = {"status": "ready", "features": "down", "detection": "ok"}
 
 ALERT_SSE_EXAMPLE = (
     "event: alert\n"
@@ -257,8 +257,8 @@ STREAM_SYSTEM_DESCRIPTION = (
 )
 HEALTH_DESCRIPTION = "The process is up. This probe does not check dependencies."
 READY_DESCRIPTION = (
-    "Features and detection each answer /health within one second. "
-    "503 uses the same body with status not_ready."
+    "The gateway process can serve requests (ADR-023). Features and detection "
+    "are probed for the body only; a down upstream does not change the status code."
 )
 LOGIN_204_DESCRIPTION = (
     "Session cookie set. The response has no body. "
@@ -281,7 +281,6 @@ def apply_response_examples(schema: dict[str, Any]) -> None:
     """Restore response examples after OpenAPI encoding strips nulls."""
     set_json_example(schema, "get", "/health", "200", HEALTH_EXAMPLE)
     set_json_example(schema, "get", "/ready", "200", READY_OK)
-    set_json_example(schema, "get", "/ready", "503", READY_DOWN)
     set_json_example(schema, "get", "/v1/auth/me", "200", ME_EXAMPLE)
     set_json_example(schema, "post", "/v1/features", "200", FEATURE_RESPONSE_EXAMPLE)
     set_json_example(schema, "get", "/v1/alerts", "200", ALERT_LIST_EXAMPLE)

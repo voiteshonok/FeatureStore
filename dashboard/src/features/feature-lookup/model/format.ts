@@ -64,7 +64,8 @@ export const STATUS_HELP: Record<FeatureStatus, string> = {
   fresh: "Age is within the stale threshold.",
   stale: "Age is past the stale threshold.",
   default: "No data for this entity yet; the catalog default is shown.",
-  fallback: "Reserved for stage 5, when Redis is unavailable.",
+  fallback:
+    "Last known value from ClickHouse while Redis is unavailable; age is in age_ms.",
 };
 
 function trimNumber(value: number): string {

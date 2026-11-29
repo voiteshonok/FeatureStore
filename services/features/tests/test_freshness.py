@@ -2,7 +2,7 @@ from datetime import timedelta
 from uuid import uuid4
 
 from fakeredis import FakeAsyncRedis
-from support import BASE
+from support import BASE, seed_store_meta
 from support_merchant import seed_merchant_event
 
 from features.freshness import from_epoch_ms, serve
@@ -73,6 +73,7 @@ def _merchant_names() -> set[str]:
 async def test_exact_stale_after_is_fresh_and_one_millisecond_over_is_stale() -> None:
     now_ms = to_epoch_ms(BASE)
     redis = FakeAsyncRedis(decode_responses=True)
+    await seed_store_meta(redis)
     await _card_event(redis, now_ms)
     await _merchant_bucket(redis, now_ms)
     await _watermarks(redis, now_ms - _CARD_STALE_MS)
@@ -106,6 +107,7 @@ async def test_exact_stale_after_is_fresh_and_one_millisecond_over_is_stale() ->
 async def test_entity_without_data_is_default() -> None:
     now_ms = to_epoch_ms(BASE)
     redis = FakeAsyncRedis(decode_responses=True)
+    await seed_store_meta(redis)
     await _watermarks(redis, now_ms)
 
     features = await serve(redis, _request(), now=BASE, n_partitions=_PARTITIONS)
@@ -120,6 +122,7 @@ async def test_entity_without_data_is_default() -> None:
 async def test_card_as_of_is_its_partition_and_merchant_as_of_is_the_oldest() -> None:
     now_ms = to_epoch_ms(BASE)
     redis = FakeAsyncRedis(decode_responses=True)
+    await seed_store_meta(redis)
     await _card_event(redis, now_ms, amount=15)
     await _merchant_bucket(redis, now_ms)
     partition = partition_for(_CARD, _PARTITIONS)
@@ -145,6 +148,7 @@ async def test_card_as_of_is_its_partition_and_merchant_as_of_is_the_oldest() ->
 async def test_missing_watermark_is_default_even_when_events_exist() -> None:
     now_ms = to_epoch_ms(BASE)
     redis = FakeAsyncRedis(decode_responses=True)
+    await seed_store_meta(redis)
     await _card_event(redis, now_ms, amount=99)
     partition = partition_for(_CARD, _PARTITIONS)
     for index in range(_PARTITIONS):
@@ -166,6 +170,7 @@ async def test_missing_watermark_is_default_even_when_events_exist() -> None:
 async def test_window_clock_is_now_not_request_ts() -> None:
     now_ms = to_epoch_ms(BASE)
     redis = FakeAsyncRedis(decode_responses=True)
+    await seed_store_meta(redis)
     await _watermarks(redis, now_ms)
     await _card_event(redis, now_ms)
     await _merchant_bucket(redis, now_ms)
@@ -184,6 +189,7 @@ async def test_window_clock_is_now_not_request_ts() -> None:
 async def test_one_entity_omits_the_other_side() -> None:
     now_ms = to_epoch_ms(BASE)
     redis = FakeAsyncRedis(decode_responses=True)
+    await seed_store_meta(redis)
     await _watermarks(redis, now_ms)
     await _card_event(redis, now_ms)
     await _merchant_bucket(redis, now_ms)

@@ -58,7 +58,7 @@ Service boundaries, contracts and the full deployment diagram: see
 | detection | done — rule evaluation over snapshots, alert lifecycle API, audit via DB trigger |
 | gateway | done — routing, dual auth (X-API-Key for scoring, fs_session for operators, ADR-020), rate limiting, timeouts/retries, request ids |
 | PostgreSQL OLTP (schemas, roles, seed) | done — infra/postgres, docs/db |
-| e2e | done — stage 2 ingest, stage 3 features and backfill, stage 4 offline outage, stage 7 system stream, OpenAPI contract (tests/e2e) |
+| e2e | done — stages 2–5 and 7 (ingest, features, offline outage, Redis fallback, system stream), OpenAPI contract, Playwright (tests/e2e, dashboard/e2e) |
 | dashboard | done — operator SPA on :8081: login, live overview, alerts, feature lookup |
 
 ## Quickstart
@@ -97,6 +97,19 @@ http://localhost:8080/docs. Swagger UI is public to read. Calling an operator
 route needs a session cookie; `POST /v1/features` accepts `X-API-Key` or a
 session (dev key in `infra/.env.example`). Exported specs:
 [docs/openapi/](docs/openapi/).
+
+## Degradation demo
+
+With the stack up (`make secret up`) and the dashboard at http://localhost:8081:
+
+```bash
+make chaos-redis-stop    # features serve fallback; dashboard → Fallback mode (≤10 s)
+make chaos-redis-start   # restore Redis + online writer/api → normal
+make chaos-redis-flush   # FLUSHALL → store_uninitialized fallback until stage-6 rebuild
+```
+
+Measured K3 packs: [`experiments/results/20261127-failures/summary.md`](experiments/results/20261127-failures/summary.md).
+Semantics: [ADR-023](docs/adr/023-fallback-serving.md).
 
 ## Metrics
 

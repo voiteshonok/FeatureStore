@@ -24,7 +24,10 @@ COMPONENT_ORDER: tuple[ComponentName, ...] = (
     "ClickHouse",
 )
 
-DepKey = Literal["kafka", "redis", "postgres"]
+DepKey = Literal["kafka", "redis", "postgres", "clickhouse"]
+
+# Downs that still allow stream mode=fallback when features-api says so (T5.9).
+_FALLBACK_OK_DOWNS = frozenset({"Redis", "features-worker"})
 
 
 @dataclass(frozen=True)
@@ -35,6 +38,7 @@ class ReadyProbe:
     status: ComponentStatus
     checked_at: datetime
     deps: dict[DepKey, ComponentStatus]
+    mode: SystemMode | None = None
 
 
 @dataclass(frozen=True)
@@ -96,8 +100,20 @@ def _checked(ready: dict[str, ReadyProbe], name: str, fallback: datetime) -> dat
     return probe.checked_at
 
 
-def mode_for(components: list[ComponentState]) -> SystemMode:
-    if any(item.status == "down" for item in components):
+def mode_for(
+    components: list[ComponentState],
+    *,
+    features_mode: SystemMode | None,
+) -> SystemMode:
+    """Derive stream mode from component downs and features-api ``/ready.mode``.
+
+    ``fallback`` only when features-api reports ``mode=fallback`` and every
+    ``down`` component is Redis and/or features-worker (ADR-022 / T5.9).
+    """
+    downs = {item.name for item in components if item.status == "down"}
+    if features_mode == "fallback" and downs <= _FALLBACK_OK_DOWNS:
+        return "fallback"
+    if downs:
         return "degraded"
     return "normal"
 
@@ -107,6 +123,8 @@ def build_snapshot(bundle: ProbeBundle) -> SystemStreamEvent:
     at = bundle.checked_at
     workers = bundle.workers
     ready = bundle.ready
+    features_probe = ready.get("features-api")
+    features_mode = features_probe.mode if features_probe is not None else None
 
     by_name: dict[ComponentName, ComponentState] = {
         "ingestion": ComponentState(
@@ -153,7 +171,7 @@ def build_snapshot(bundle: ProbeBundle) -> SystemStreamEvent:
         ),
         "ClickHouse": ComponentState(
             name="ClickHouse",
-            status="unknown",
+            status=_dep_status(ready, "clickhouse", "features-api"),
             checked_at=at,
             lag=None,
         ),
@@ -181,7 +199,10 @@ def build_snapshot(bundle: ProbeBundle) -> SystemStreamEvent:
             )
 
     components = [by_name[name] for name in COMPONENT_ORDER]
-    return SystemStreamEvent(mode=mode_for(components), components=components)
+    return SystemStreamEvent(
+        mode=mode_for(components, features_mode=features_mode),
+        components=components,
+    )
 
 
 def _status_map(event: SystemStreamEvent) -> dict[str, tuple[ComponentStatus, int | None]]:

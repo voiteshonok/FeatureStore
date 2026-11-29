@@ -9,6 +9,7 @@ dependencies = [
     "features",
     "detection",
     "gateway",
+    "matplotlib>=3.11.2",
 ]
 
 [dependency-groups]
@@ -44,11 +45,12 @@ testpaths = [
     "experiments/baseline/tests",
     "experiments/load/tests",
     "experiments/k1_k2/tests",
+    "experiments/failures/tests",
     "tools/pan_scan/tests",
     "tests/docs",
     "tests/e2e",
 ]
-pythonpath = ["tools", "experiments/load", "experiments/k1_k2"]
+pythonpath = ["tools", "experiments/load", "experiments/k1_k2", "experiments"]
 markers = [
     "integration: tests that require running infrastructure",
     "e2e: end-to-end tests against the compose stack",
@@ -84,6 +86,7 @@ src = [
     "experiments/baseline/src",
     "experiments/load",
     "experiments/k1_k2",
+    "experiments/failures",
     "tools",
 ]
 
@@ -91,10 +94,11 @@ src = [
 select = ["E", "F", "I", "B", "UP", "S", "ASYNC"]
 
 [tool.ruff.lint.per-file-ignores]
-"**/tests/**" = ["S101"]
+"**/tests/**" = ["S101", "S106"]
 "simulator/src/**" = ["S311"]
 "experiments/k1_k2/run.py" = ["S603", "S607"]
 "experiments/k1_k2/ladder.py" = ["S603", "S607"]
+"experiments/failures/*.py" = ["S603", "S607"]
 
 [tool.mypy]
 python_version = "3.12"
@@ -111,6 +115,7 @@ mypy_path = [
     "experiments/baseline/src",
     "experiments/load",
     "experiments/k1_k2",
+    "experiments",
     "tools",
 ]
 exclude = [

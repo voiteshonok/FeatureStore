@@ -5,6 +5,12 @@ info:
   description: |
     Server-Sent Events on GET /v1/stream/system (ADR-022).
     OpenAPI does not describe this stream; schemas match libs/schemas.stream.
+    Infra components Kafka/Redis/PostgreSQL/ClickHouse are derived from service
+    GET /ready JSON bodies. ClickHouse status is features-api `/ready.clickhouse`
+    (no direct gateway connection to ClickHouse).
+    Stream `mode=fallback` when features-api `/ready.mode` is `fallback` and the
+    only `down` components (if any) are Redis and/or features-worker; any other
+    `down` yields `degraded`; otherwise `normal` (ADR-022 / ADR-023).
 channels:
   streamSystem:
     address: /v1/stream/system
@@ -29,7 +35,12 @@ components:
       additionalProperties: false
       required: [mode, components]
       properties:
-        mode: {enum: [normal, degraded, fallback]}
+        mode:
+          enum: [normal, degraded, fallback]
+          description: |
+            normal — no component down.
+            fallback — features-api /ready.mode=fallback and downs ⊆ {Redis, features-worker}.
+            degraded — any other down (or features-api down while claiming fallback).
         components:
           type: array
           items:

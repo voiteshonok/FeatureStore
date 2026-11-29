@@ -19,6 +19,14 @@ jobs:
           enable-cache: true
       - run: uv sync --locked
       - run: make secret up topics baseline-up test-e2e
+      - name: Heal stack after e2e chaos
+        run: |
+          set -euo pipefail
+          # Redis stop/start and worker pauses can leave deps mid-restart;
+          # gateway /ready is 200 even when features is down (T5.6).
+          docker compose -f infra/docker-compose.yml start redis || true
+          docker compose -f infra/docker-compose.yml up -d --wait \
+            redis features-worker features-api gateway ingestion
       - name: Runnable guides
         run: |
           bash docs/guides/scripts/getting-started.sh
@@ -38,6 +46,11 @@ jobs:
           mkdir -p "$OUT"
           SMOKE=1 k6 run -e TARGET=direct -e HOST=localhost -e SMOKE=1 \
             --summary-export="$OUT/summary.json" experiments/load/features.js
+      - name: Stage-5 FLUSHALL (last; tears volumes down)
+        run: |
+          set -euo pipefail
+          E2E_FLUSHALL_DOWN=1 uv run pytest tests/e2e/test_zz_stage5_flushall.py -m e2e --no-cov
+
 
   dashboard:
     needs: stage2

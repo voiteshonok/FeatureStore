@@ -20,6 +20,10 @@ TOPIC_UPDATES = "features.updates"
 EVENT_ID = UUID("aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee")
 
 
+async def _noop_sleep(_seconds: float) -> None:
+    return None
+
+
 @dataclass(frozen=True)
 class Partition:
     topic: str
@@ -42,12 +46,17 @@ class Record:
 
 
 class FakeConsumer:
-    def __init__(self) -> None:
+    def __init__(self, *, sleep: object = _noop_sleep) -> None:
         self.commits: list[dict[object, int]] = []
         self._batches: list[dict[Partition, list[Record]]] = []
         self._assignment: set[Partition] = set()
         self.positions: dict[Partition, int] = {}
         self.ends: dict[Partition, int] = {}
+        self._sleep = sleep
+        self.paused: set[Partition] = set()
+        self.pause_calls = 0
+        self.resume_calls = 0
+        self.getmany_calls: list[int] = []
 
     def queue(self, batches: dict[Partition, list[Record]]) -> None:
         self._batches.append(batches)
@@ -61,12 +70,27 @@ class FakeConsumer:
     async def end_offsets(self, partitions: list[Partition]) -> dict[Partition, int]:
         return {tp: self.ends.get(tp, 0) for tp in partitions}
 
+    async def committed(self, tp: Partition) -> int | None:
+        _ = tp
+        return None
+
+    def pause(self, *partitions: Partition) -> None:
+        self.pause_calls += 1
+        self.paused.update(partitions)
+
+    def resume(self, *partitions: Partition) -> None:
+        self.resume_calls += 1
+        self.paused.difference_update(partitions)
+
     async def getmany(
         self, *, timeout_ms: int = 0, max_records: int = 0
     ) -> dict[Partition, list[Record]]:
-        if self._batches:
-            return self._batches.pop(0)
-        return {}
+        _ = max_records
+        self.getmany_calls.append(timeout_ms)
+        if self.paused or not self._batches:
+            await self._sleep(timeout_ms / 1000)  # type: ignore[operator]
+            return {}
+        return self._batches.pop(0)
 
     async def commit(self, offsets: dict[object, int]) -> None:
         self.commits.append(offsets)
@@ -108,10 +132,6 @@ class FakeClock:
         return self.wall
 
 
-async def _noop_sleep(_seconds: float) -> None:
-    return None
-
-
 def _settings(**overrides: object) -> Settings:
     payload: dict[str, object] = {
         "offline_batch_rows": 100,
@@ -130,15 +150,17 @@ def _writer(
     settings: Settings | None = None,
     clock: FakeClock | None = None,
     metrics: OfflineMetrics | None = None,
+    sleep: object = _noop_sleep,
 ) -> OfflineWriter:
     clock = FakeClock() if clock is None else clock
+    consumer._sleep = sleep
     return OfflineWriter(
         settings or _settings(),
         consumer,  # type: ignore[arg-type]
         clickhouse,  # type: ignore[arg-type]
         now=clock.now,
         monotonic=clock.monotonic,
-        sleep=_noop_sleep,
+        sleep=sleep,  # type: ignore[arg-type]
         metrics=metrics or offline_metrics(CollectorRegistry()),
     )
 
@@ -273,16 +295,20 @@ async def test_insert_failure_keeps_batch_and_retries_same_rows() -> None:
 
 @pytest.mark.asyncio
 async def test_commit_not_called_while_insert_keeps_failing() -> None:
+    tp = Partition(TOPIC_RAW, 0)
     consumer = FakeConsumer()
+    consumer._assignment = {tp}
     clickhouse = FakeClickHouse()
     clickhouse.fail_times = 100
-    sleeps: list[float] = []
+    polls: list[int] = []
 
     async def track_sleep(seconds: float) -> None:
-        sleeps.append(seconds)
-        if len(sleeps) >= 2:
+        polls.append(int(seconds * 1000))
+        if len(polls) >= 2:
             clickhouse.fail_times = 0
 
+    registry = CollectorRegistry()
+    metrics = offline_metrics(registry)
     clock = FakeClock()
     writer = OfflineWriter(
         _settings(offline_batch_rows=1),
@@ -291,15 +317,39 @@ async def test_commit_not_called_while_insert_keeps_failing() -> None:
         now=clock.now,
         monotonic=clock.monotonic,
         sleep=track_sleep,
-        metrics=offline_metrics(CollectorRegistry()),
+        metrics=metrics,
     )
+    consumer._sleep = track_sleep
     event = make_event(event_id=EVENT_ID)
-    writer._ingest({Partition(TOPIC_RAW, 0): [Record(event.to_bytes(), offset=3)]})  # noqa: SLF001
+    writer._ingest({tp: [Record(event.to_bytes(), offset=3)]})  # noqa: SLF001
     assert not consumer.commits
     await writer._flush_with_retry()  # noqa: SLF001
-    assert len(sleeps) >= 2
+    assert len(polls) >= 2
+    assert consumer.pause_calls >= 1
+    assert consumer.resume_calls >= 1
+    assert len(consumer.getmany_calls) >= 2
+    assert registry.get_sample_value("features_offline_paused") == 0
     assert consumer.commits
     assert clickhouse.inserts
+
+
+@pytest.mark.asyncio
+async def test_flush_failure_pauses_and_keeps_polling() -> None:
+    tp = Partition(TOPIC_RAW, 0)
+    consumer = FakeConsumer()
+    consumer._assignment = {tp}
+    clickhouse = FakeClickHouse()
+    clickhouse.fail_times = 1
+    registry = CollectorRegistry()
+    writer = _writer(consumer, clickhouse, metrics=offline_metrics(registry))
+    event = make_event(event_id=EVENT_ID)
+    writer._ingest({tp: [Record(event.to_bytes(), offset=0)]})  # noqa: SLF001
+    await writer._flush_with_retry()  # noqa: SLF001
+    assert consumer.pause_calls == 1
+    assert consumer.resume_calls == 1
+    assert consumer.getmany_calls
+    assert registry.get_sample_value("features_offline_paused") == 0
+    assert consumer.commits
 
 
 def test_offline_settings_from_env(monkeypatch: pytest.MonkeyPatch) -> None:

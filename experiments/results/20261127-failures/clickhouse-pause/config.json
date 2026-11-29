@@ -1,0 +1,108 @@
+{
+  "GATEWAY_RATE_LIMIT": "400/second",
+  "backfill": {
+    "achieved_tps": null,
+    "depth": "3m",
+    "send_rate": 2000.0,
+    "tps": 200.0
+  },
+  "baseline_s": 10,
+  "component": "clickhouse",
+  "container_memory_limits": {
+    "baseline-api": "512m",
+    "baseline-writer": "512m",
+    "clickhouse": "4g",
+    "dashboard": "256m",
+    "detection": "512m",
+    "features-api": "1g",
+    "features-offline": "512m",
+    "features-worker": "512m",
+    "gateway": "512m",
+    "ingestion": "512m",
+    "kafka": "2g",
+    "postgres": "8g",
+    "prometheus": "512m",
+    "redis": "3g"
+  },
+  "created_at": "2026-11-27T21:16:17.404407+00:00",
+  "detect_s": null,
+  "fault": "pause",
+  "fault_duration_s": 20,
+  "git_sha": "b84a98de3d4064282142b60b8caa9f0756464294",
+  "host": {
+    "cpu_count": 12,
+    "hostname": "hp",
+    "mem_total": "31962696 kB",
+    "platform": "Linux-7.0.0-44-generic-x86_64-with-glibc2.43",
+    "python": "3.13.13"
+  },
+  "journal_by_reason": {
+    "no_data": 210,
+    "writer_lag": 188
+  },
+  "journal_expected": 199,
+  "journal_match": true,
+  "journal_unique": 199,
+  "k3_all": 0.7445255474452555,
+  "k3_fault": 0.7761194029850746,
+  "k6_failed_rate": 0.0,
+  "k6_non_fresh": 198.0,
+  "l_rps_note": "L=50 from ladder 20261118; F7 VALID pack not available",
+  "phases": [
+    {
+      "ended_unix": 1795814128.7363305,
+      "name": "baseline",
+      "started_unix": 1795814118.7255836
+    },
+    {
+      "ended_unix": 1795814149.524651,
+      "name": "fault",
+      "started_unix": 1795814129.0378706
+    },
+    {
+      "ended_unix": 1795814159.860438,
+      "name": "recovery",
+      "started_unix": 1795814149.8603644
+    }
+  ],
+  "prober": {
+    "by_phase": {
+      "baseline": {
+        "http_ok": 20,
+        "k3_ok": 0,
+        "status_legal": 20,
+        "total": 20,
+        "value_ok": 0
+      },
+      "fault": {
+        "http_ok": 67,
+        "k3_ok": 52,
+        "status_legal": 67,
+        "total": 67,
+        "value_ok": 52
+      },
+      "recovery": {
+        "http_ok": 50,
+        "k3_ok": 50,
+        "status_legal": 50,
+        "total": 50,
+        "value_ok": 50
+      }
+    },
+    "by_source": {
+      "online": 137
+    },
+    "k3_ok": 102,
+    "total": 137
+  },
+  "prober_non_fresh": 1,
+  "rebalances": 0.0,
+  "recover_s": 0.4093679659999907,
+  "recovery_s": 10,
+  "rewind_events": 0.0,
+  "rps": 50,
+  "seed": 42,
+  "short": false,
+  "validity": "VALID",
+  "validity_reasons": []
+}

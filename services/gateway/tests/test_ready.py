@@ -1,4 +1,4 @@
-"""Readiness probes."""
+"""Readiness probes (ADR-023: upstreams are informational)."""
 
 import asyncio
 import time
@@ -33,8 +33,8 @@ async def test_ready_reports_each_upstream() -> None:
         down = await send(degraded.app, "GET", "/ready", api_key=None)
     finally:
         await degraded.aclose()
-    assert down.status_code == 503
-    assert down.json() == {"status": "not_ready", "features": "ok", "detection": "down"}
+    assert down.status_code == 200
+    assert down.json() == {"status": "ready", "features": "ok", "detection": "down"}
 
 
 async def test_ready_stays_inside_the_budget_when_a_probe_hangs(
@@ -55,6 +55,7 @@ async def test_ready_stays_inside_the_budget_when_a_probe_hangs(
     finally:
         await gateway.aclose()
     assert elapsed < 1
-    assert response.status_code == 503
+    assert response.status_code == 200
+    assert response.json()["status"] == "ready"
     assert response.json()["features"] == "down"
     assert response.json()["detection"] == "ok"

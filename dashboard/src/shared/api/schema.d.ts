@@ -896,6 +896,11 @@ export interface operations {
             200: {
                 headers: {
                     /**
+                     * @description online when Redis served the vector, fallback when the snapshot did, none when both stores failed.
+                     * @example online
+                     */
+                    "X-Feature-Source"?: "online" | "fallback" | "none";
+                    /**
                      * @description Correlation id. Echoed from the request or generated when the header is empty.
                      * @example 6f1c2a40-9b17-4e5a-8c31-0a6d4e8b7f22
                      */

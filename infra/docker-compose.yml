@@ -213,6 +213,7 @@ services:
       context: ..
       dockerfile: services/features/Dockerfile
     command: ["python", "-m", "features.offline"]
+    restart: unless-stopped
     environment:
       KAFKA_BOOTSTRAP: kafka:9092
       CLICKHOUSE_URL: http://clickhouse:8123
@@ -259,13 +260,24 @@ services:
       N_PARTITIONS: "4"
       METRICS_PORT: "9000"
       FEATURES_API_WORKERS: ${FEATURES_API_WORKERS:-4}  # 8 did not improve 200 RPS p99
+      CLICKHOUSE_URL: http://clickhouse:8123
+      CLICKHOUSE_DB: ${CLICKHOUSE_DB:-featurestore}
+      CLICKHOUSE_READ_USER: svc_features_read
+      CLICKHOUSE_READ_PASSWORD: ${SVC_FEATURES_READ_PASSWORD:?run make secret}
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "3"
     depends_on:
+      clickhouse:
+        condition: service_started
       kafka:
-        condition: service_healthy
+        condition: service_started
       redis:
-        condition: service_healthy
+        condition: service_started
       postgres:
-        condition: service_healthy
+        condition: service_started
     healthcheck:
       test:
         [

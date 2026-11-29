@@ -9,19 +9,23 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Annotated, Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import uvicorn
 from aiokafka.admin import AIOKafkaAdminClient
-from fastapi import Body, FastAPI, Request
+from fastapi import Body, FastAPI, Request, Response
 from fastapi.openapi.utils import get_openapi
 from fastapi.responses import JSONResponse
 from psycopg import AsyncConnection
 from psycopg.rows import TupleRow
 from psycopg_pool import AsyncConnectionPool
 from redis.asyncio import Redis
-from redis.exceptions import RedisError
+from redis.backoff import NoBackoff
+from redis.exceptions import ResponseError
+from redis.exceptions import TimeoutError as RedisTimeoutError
+from redis.retry import Retry
 
+from features.breaker import CircuitBreaker, is_breaker_failure
 from features.errors import install_error_handlers, install_request_id_middleware
 from features.examples import (
     API_DESCRIPTION,
@@ -34,18 +38,62 @@ from features.examples import (
     OPENAPI_TAGS,
     READY_DESCRIPTION,
     READY_DOWN,
+    READY_FALLBACK,
     READY_OK,
     apply_response_examples,
 )
-from features.freshness import serve
+from features.fallback import SnapshotReader, fallback_values
+from features.freshness import StoreUninitialized, serve
 from features.metrics import API_METRICS, ApiMetrics, start_metrics_server
 from features.settings import Settings
-from schemas import CATALOG, AppProblem, FeatureRequest, FeatureResponse, FeatureSpec, mask_pans
+from features.windows import meta_key
+from schemas import (
+    CATALOG,
+    FeatureRequest,
+    FeatureResponse,
+    FeatureSpec,
+    FeatureStatus,
+    FeatureValue,
+    mask_pans,
+)
 from schemas.openapi_problems import finalize_documented_openapi
 
-_READY_TIMEOUT_S = 1.0
+_REDIS_READY_TIMEOUT_S = 0.2
+_CLICKHOUSE_READY_TIMEOUT_S = 0.3
+_POSTGRES_READY_TIMEOUT_S = 1.0
+_POOL_OPEN_TIMEOUT_S = 2.0
 _PORT = 8001
-_LOG_FIELDS = ("request_id", "card_token", "merchant_id", "ts", "latency_ms")
+_FEATURE_SOURCE = {
+    "description": (
+        "online when Redis served the vector, fallback when the snapshot did, "
+        "none when both stores failed."
+    ),
+    "schema": {"type": "string", "enum": ["online", "fallback", "none"]},
+    "example": "online",
+}
+_LOG_FIELDS = (
+    "request_id",
+    "reason",
+    "component",
+    "statuses",
+    "card_token",
+    "merchant_id",
+    "ts",
+    "latency_ms",
+    "reason",
+    "component",
+    "statuses",
+)
+_REASON_COMPONENT = {
+    "redis_breaker_open": "redis",
+    "redis_timeout": "redis",
+    "redis_connection": "redis",
+    "store_uninitialized": "redis",
+    "writer_lag": "features-worker",
+    "no_data": "none",
+    "clickhouse_unavailable": "clickhouse",
+    "both_stores_down": "none",
+}
 _CATALOG_VERSION = 1
 
 _UPSERT_DEFINITION = """
@@ -117,9 +165,7 @@ class JsonFormatter(logging.Formatter):
         return json.dumps(payload, ensure_ascii=False)
 
 
-def configure_logging() -> None:
-    """Attach the JSON formatter and the PAN filter once."""
-    logger = logging.getLogger("features")
+def _configure_logger(logger: logging.Logger) -> None:
     if any(isinstance(handler.formatter, JsonFormatter) for handler in logger.handlers):
         return
     handler = logging.StreamHandler()
@@ -128,6 +174,12 @@ def configure_logging() -> None:
     logger.addHandler(handler)
     logger.setLevel(logging.INFO)
     logger.propagate = False
+
+
+def configure_logging() -> None:
+    """Attach the JSON formatter and the PAN filter once."""
+    _configure_logger(logging.getLogger("features"))
+    _configure_logger(logging.getLogger("features.degradation"))
 
 
 def _millis(value: timedelta | None) -> int | None:
@@ -183,25 +235,30 @@ async def _close_admin(admin: AIOKafkaAdminClient, logger: logging.Logger) -> No
         logger.warning("kafka admin close failed", exc_info=True)
 
 
+async def _topic_partition_count(settings: Settings) -> int | None:
+    """Return the partition count for ``raw_topic``, or None while Kafka is down."""
+    logger = logging.getLogger("features")
+    admin = AIOKafkaAdminClient(
+        bootstrap_servers=settings.kafka_bootstrap,
+        client_id="features-api",
+    )
+    try:
+        await admin.start()
+        described = await admin.describe_topics([settings.raw_topic])
+        return _partition_count(described, settings.raw_topic)
+    except Exception:
+        logger.warning("kafka metadata check failed", exc_info=True)
+        return None
+    finally:
+        await _close_admin(admin, logger)
+
+
 async def assert_topic_partitions(settings: Settings) -> None:
     """Wait until ``transactions.raw`` exists, then require ``n_partitions``."""
     logger = logging.getLogger("features")
     backoff = settings.redis_backoff_s
     while True:
-        admin = AIOKafkaAdminClient(
-            bootstrap_servers=settings.kafka_bootstrap,
-            client_id="features-api",
-        )
-        count: int | None = None
-        try:
-            await admin.start()
-            described = await admin.describe_topics([settings.raw_topic])
-            count = _partition_count(described, settings.raw_topic)
-        except Exception:
-            logger.warning("kafka metadata check failed", exc_info=True)
-            count = None
-        finally:
-            await _close_admin(admin, logger)
+        count = await _topic_partition_count(settings)
         if count is None:
             logger.info("waiting for topic %s", settings.raw_topic)
             await asyncio.sleep(backoff)
@@ -213,17 +270,43 @@ async def assert_topic_partitions(settings: Settings) -> None:
         return
 
 
-async def _redis_ready(redis: Redis) -> bool:
+async def _redis_ready(redis: Redis | None) -> bool:
+    if redis is None:
+        return False
     try:
-        await asyncio.wait_for(redis.ping(), timeout=_READY_TIMEOUT_S)
+        await asyncio.wait_for(redis.ping(), timeout=_REDIS_READY_TIMEOUT_S)
     except Exception:
         return False
     return True
 
 
-async def _postgres_ready(pool: AsyncConnectionPool[AsyncConnection[TupleRow]]) -> bool:
+async def _store_initialized(redis: Redis | None) -> bool:
+    """True when ``fs:meta`` exists. Missing marker → fallback mode (T5.7)."""
+    if redis is None:
+        return False
     try:
-        await asyncio.wait_for(_probe_postgres(pool), timeout=_READY_TIMEOUT_S)
+        return bool(
+            await asyncio.wait_for(redis.exists(meta_key()), timeout=_REDIS_READY_TIMEOUT_S)
+        )
+    except Exception:
+        return False
+
+
+async def _clickhouse_ready(reader: SnapshotReader | None) -> bool:
+    if reader is None:
+        return False
+    try:
+        async with asyncio.timeout(_CLICKHOUSE_READY_TIMEOUT_S):
+            return await reader.ping()
+    except Exception:
+        return False
+
+
+async def _postgres_ready(pool: AsyncConnectionPool[AsyncConnection[TupleRow]] | None) -> bool:
+    if pool is None:
+        return False
+    try:
+        await asyncio.wait_for(_probe_postgres(pool), timeout=_POSTGRES_READY_TIMEOUT_S)
     except Exception:
         return False
     return True
@@ -232,6 +315,87 @@ async def _postgres_ready(pool: AsyncConnectionPool[AsyncConnection[TupleRow]]) 
 async def _probe_postgres(pool: AsyncConnectionPool[AsyncConnection[TupleRow]]) -> None:
     async with pool.connection() as conn:
         await conn.execute("SELECT 1")
+
+
+def _probe_label(ok: bool) -> str:
+    return "ok" if ok else "down"
+
+
+async def _catalog_loop(
+    pool: AsyncConnectionPool[AsyncConnection[TupleRow]],
+    settings: Settings,
+) -> None:
+    """Open the pool and upsert the catalog; retry with backoff on failure."""
+    logger = logging.getLogger("features")
+    backoff = settings.redis_backoff_s
+    while True:
+        try:
+            await pool.open(wait=True, timeout=_POOL_OPEN_TIMEOUT_S)
+            await upsert_catalog(pool)
+            logger.info("feature catalog upserted")
+            return
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.warning("catalog upsert failed; retrying", exc_info=True)
+            await asyncio.sleep(backoff)
+            backoff = min(backoff * 2, settings.redis_backoff_max_s)
+
+
+async def _partition_loop(app: FastAPI, settings: Settings) -> None:
+    """Watch Kafka partition count without blocking process start (ADR-023)."""
+    logger = logging.getLogger("features")
+    backoff = settings.redis_backoff_s
+    while True:
+        try:
+            count = await _topic_partition_count(settings)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.warning("partition check failed; retrying", exc_info=True)
+            count = None
+        if count is None:
+            logger.info("waiting for topic %s", settings.raw_topic)
+            await asyncio.sleep(backoff)
+            backoff = min(backoff * 2, settings.redis_backoff_max_s)
+            continue
+        if count != settings.n_partitions:
+            app.state.partition_mismatch = True
+            logger.error(
+                "%s has %s partitions, expected %s",
+                settings.raw_topic,
+                count,
+                settings.n_partitions,
+            )
+            await asyncio.sleep(backoff)
+            backoff = min(backoff * 2, settings.redis_backoff_max_s)
+            continue
+        app.state.partition_mismatch = False
+        logger.info("topic %s has %s partitions", settings.raw_topic, count)
+        return
+
+
+def _observe(metrics: ApiMetrics, outcome: str, started: float) -> None:
+    metrics.request_duration.labels(outcome=outcome).observe(time.perf_counter() - started)
+
+
+async def _from_fallback(
+    request: Request,
+    body: FeatureRequest,
+    now: datetime,
+    reason: str,
+) -> tuple[dict[str, FeatureValue], str, str]:
+    """Snapshot vector, or catalog defaults when the reader is down too."""
+    reader = getattr(request.app.state, "reader", None)
+    try:
+        if reader is None:
+            raise ConnectionError("clickhouse reader is not connected")
+        snapshots = await reader.latest(body.card_token, body.merchant_id, now)
+    except Exception:
+        request.state.feature_reason = "both_stores_down"
+        return fallback_values(body, {}, now), "none", "both_down"
+    request.state.feature_reason = reason
+    return fallback_values(body, snapshots, now), "fallback", "fallback"
 
 
 def _log_request(body: FeatureRequest, request_id: object, started: float) -> None:
@@ -247,16 +411,74 @@ def _log_request(body: FeatureRequest, request_id: object, started: float) -> No
     )
 
 
+def _request_uuid(request: Request) -> UUID:
+    raw = getattr(request.state, "request_id", None)
+    if isinstance(raw, str):
+        try:
+            return UUID(raw)
+        except ValueError:
+            pass
+    return uuid4()
+
+
+def _component_for(reason: str) -> str:
+    return _REASON_COMPONENT.get(reason, "none")
+
+
+def _status_counts(features: Mapping[str, FeatureValue]) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for value in features.values():
+        key = value.status.value
+        counts[key] = counts.get(key, 0) + 1
+    return counts
+
+
+def _online_reason(features: Mapping[str, FeatureValue]) -> str | None:
+    statuses = [value.status for value in features.values()]
+    if not statuses or all(status is FeatureStatus.fresh for status in statuses):
+        return None
+    if any(status is FeatureStatus.stale for status in statuses):
+        return "writer_lag"
+    return "no_data"
+
+
+def _degradation_reason(
+    outcome: str,
+    request: Request,
+    features: Mapping[str, FeatureValue],
+) -> str | None:
+    if outcome == "ok":
+        return _online_reason(features)
+    reason = getattr(request.state, "feature_reason", None)
+    return reason if isinstance(reason, str) else None
+
+
+def _log_degraded(request_id: UUID, reason: str, features: Mapping[str, FeatureValue]) -> None:
+    logging.getLogger("features.degradation").info(
+        "degraded_response",
+        extra={
+            "request_id": str(request_id),
+            "reason": reason,
+            "component": _component_for(reason),
+            "statuses": _status_counts(features),
+        },
+    )
+
+
 @asynccontextmanager
 async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings: Settings = app.state.settings
     start_metrics_server(settings.metrics_port, app.state.metrics.registry)
     configure_logging()
+    logger = logging.getLogger("features")
     redis = Redis.from_url(
         settings.redis_url,
         decode_responses=True,
-        socket_timeout=5.0,
-        socket_connect_timeout=5.0,
+        socket_timeout=0.5,
+        socket_connect_timeout=0.1,
+        retry_on_timeout=False,
+        retry=Retry(NoBackoff(), 0),
+        retry_on_error=[],
     )
     pool: AsyncConnectionPool[AsyncConnection[TupleRow]] = AsyncConnectionPool(
         settings.database_url,
@@ -264,15 +486,31 @@ async def _lifespan(app: FastAPI) -> AsyncIterator[None]:
         max_size=4,
         open=False,
     )
-    await pool.open(wait=True, timeout=30)
+    reader: SnapshotReader | None = None
     try:
-        await upsert_catalog(pool)
-        await assert_topic_partitions(settings)
-        app.state.redis = redis
-        app.state.pool = pool
+        reader = await SnapshotReader.connect(settings)
+    except Exception:
+        logger.warning("clickhouse reader unavailable")
+    app.state.redis = redis
+    app.state.pool = pool
+    app.state.reader = reader
+    app.state.partition_mismatch = False
+    tasks = [
+        asyncio.create_task(_catalog_loop(pool, settings), name="features-catalog"),
+        asyncio.create_task(_partition_loop(app, settings), name="features-partitions"),
+    ]
+    try:
         yield
     finally:
-        await pool.close()
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        if reader is not None:
+            await reader.aclose()
+        try:
+            await pool.close()
+        except Exception:
+            logger.warning("postgres pool close failed", exc_info=True)
         await redis.aclose()
 
 
@@ -292,8 +530,17 @@ def create_app(
         openapi_tags=OPENAPI_TAGS,
         lifespan=_lifespan,
     )
-    app.state.settings = settings or Settings.from_env()
+    resolved = settings or Settings.from_env()
+    app.state.settings = resolved
     app.state.metrics = API_METRICS if metrics is None else metrics
+    app.state.breaker = CircuitBreaker(
+        resolved.breaker_failures,
+        resolved.breaker_open_s,
+        resolved.breaker_close_after,
+    )
+    app.state.store_uninitialized = False
+    app.state.partition_mismatch = False
+    app.state.reader = None
     configure_logging()
     install_request_id_middleware(app)
     install_error_handlers(app)
@@ -322,24 +569,55 @@ def create_app(
         openapi_extra={"security": []},
         responses={
             200: {
-                "description": "Redis and Postgres are up.",
-                "content": {"application/json": {"example": READY_OK}},
+                "description": "Redis (normal) or ClickHouse (fallback) can serve.",
+                "content": {
+                    "application/json": {
+                        "examples": {
+                            "normal": {"value": READY_OK},
+                            "fallback": {"value": READY_FALLBACK},
+                        }
+                    }
+                },
             },
             503: {
-                "description": "A dependency is down.",
+                "description": "Both stores are down, or the Kafka partition count mismatches.",
                 "content": {"application/json": {"example": READY_DOWN}},
             },
         },
     )
     async def ready(request: Request) -> JSONResponse:
-        redis_ok = await _redis_ready(request.app.state.redis)
-        postgres_ok = await _postgres_ready(request.app.state.pool)
-        body = {
-            "status": "ready" if redis_ok and postgres_ok else "not_ready",
-            "redis": "ok" if redis_ok else "down",
-            "postgres": "ok" if postgres_ok else "down",
+        redis_client = getattr(request.app.state, "redis", None)
+        redis_ok, clickhouse_ok, postgres_ok = await asyncio.gather(
+            _redis_ready(redis_client),
+            _clickhouse_ready(getattr(request.app.state, "reader", None)),
+            _postgres_ready(getattr(request.app.state, "pool", None)),
+        )
+        body: dict[str, str] = {
+            "redis": _probe_label(redis_ok),
+            "clickhouse": _probe_label(clickhouse_ok),
+            "postgres": _probe_label(postgres_ok),
         }
-        return JSONResponse(status_code=200 if redis_ok and postgres_ok else 503, content=body)
+        if getattr(request.app.state, "partition_mismatch", False):
+            body["status"] = "not_ready"
+            body["reason"] = "partition_mismatch"
+            return JSONResponse(status_code=503, content=body)
+        flag_uninit = getattr(request.app.state, "store_uninitialized", False)
+        if flag_uninit:
+            initialized = False
+        elif redis_ok:
+            initialized = await _store_initialized(redis_client)
+        else:
+            initialized = False
+        if redis_ok and initialized:
+            body["status"] = "ready"
+            body["mode"] = "normal"
+            return JSONResponse(status_code=200, content=body)
+        if clickhouse_ok:
+            body["status"] = "ready"
+            body["mode"] = "fallback"
+            return JSONResponse(status_code=200, content=body)
+        body["status"] = "not_ready"
+        return JSONResponse(status_code=503, content=body)
 
     @app.post(
         "/v1/features",
@@ -351,6 +629,7 @@ def create_app(
         responses={
             200: {
                 "description": "Feature vector.",
+                "headers": {"X-Feature-Source": _FEATURE_SOURCE},
                 "content": {"application/json": {"example": FEATURE_RESPONSE_EXAMPLE}},
             }
         },
@@ -358,29 +637,74 @@ def create_app(
     async def post_features(
         body: Annotated[FeatureRequest, Body(openapi_examples=FEATURE_EXAMPLES)],
         request: Request,
+        response: Response,
     ) -> FeatureResponse:
         started = time.perf_counter()
-        request_id = uuid4()
+        request_id = _request_uuid(request)
         metrics: ApiMetrics = request.app.state.metrics
+        breaker: CircuitBreaker = request.app.state.breaker
+        settings: Settings = request.app.state.settings
+        now = datetime.now(UTC)
+        features: dict[str, FeatureValue]
+        source = "online"
+        outcome = "ok"
+        settled = False
         try:
-            features = await serve(
-                request.app.state.redis,
-                body,
-                now=datetime.now(UTC),
-                n_partitions=request.app.state.settings.n_partitions,
-            )
-        except RedisError:
-            metrics.request_duration.labels(outcome="error").observe(time.perf_counter() - started)
-            _log_request(body, request_id, started)
-            raise AppProblem(
-                "upstream_unavailable",
-                "redis unavailable",
-                503,
-            ) from None
+            if getattr(request.app.state, "store_uninitialized", False):
+                features, source, outcome = await _from_fallback(
+                    request, body, now, "store_uninitialized"
+                )
+                settled = True
+            elif not breaker.allow():
+                features, source, outcome = await _from_fallback(
+                    request, body, now, "redis_breaker_open"
+                )
+                settled = True
+            else:
+                try:
+                    async with asyncio.timeout(settings.redis_call_timeout_ms / 1000):
+                        features = await serve(
+                            request.app.state.redis,
+                            body,
+                            now=now,
+                            n_partitions=settings.n_partitions,
+                        )
+                except StoreUninitialized:
+                    settled = True
+                    features, source, outcome = await _from_fallback(
+                        request, body, now, "store_uninitialized"
+                    )
+                except ResponseError:
+                    settled = True
+                    _observe(metrics, "error", started)
+                    _log_request(body, request_id, started)
+                    raise
+                except Exception as exc:
+                    if not is_breaker_failure(exc):
+                        raise
+                    breaker.record_failure()
+                    settled = True
+                    reason = (
+                        "redis_timeout"
+                        if isinstance(exc, (TimeoutError, RedisTimeoutError))
+                        else "redis_connection"
+                    )
+                    features, source, outcome = await _from_fallback(request, body, now, reason)
+                else:
+                    breaker.record_success()
+                    settled = True
+        finally:
+            if not settled:
+                breaker.abandon()
+        response.headers["X-Feature-Source"] = source
         for name, value in features.items():
             metrics.values.labels(feature=name, status=value.status.value).inc()
-        metrics.request_duration.labels(outcome="ok").observe(time.perf_counter() - started)
+        _observe(metrics, outcome, started)
         _log_request(body, request_id, started)
+        degraded = _degradation_reason(outcome, request, features)
+        if degraded is not None:
+            metrics.degraded_responses.labels(reason=degraded).inc()
+            _log_degraded(request_id, degraded, features)
         return FeatureResponse(request_id=request_id, features=features)
 
     if include_test_routes:

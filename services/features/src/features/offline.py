@@ -175,6 +175,7 @@ class OfflineWriter:
     _first_buffered_at: float | None = None
     _closed: bool = False
     _flush_backoff_s: float | None = None
+    _consumer_paused: bool = False
 
     @classmethod
     async def connect(
@@ -195,6 +196,7 @@ class OfflineWriter:
             enable_auto_commit=False,
             auto_offset_reset="earliest",
             client_id="features-offline-writer",
+            max_poll_interval_ms=settings.max_poll_interval_ms,
         )
         await cls._retry_static(
             consumer.start,
@@ -203,7 +205,7 @@ class OfflineWriter:
             sleep,
         )
         try:
-            client = await cls._open_clickhouse(settings)
+            client = await cls._retry_open_clickhouse(settings, sleep)
         except Exception:
             await _quiet(consumer.stop)
             raise
@@ -225,6 +227,22 @@ class OfflineWriter:
             password=settings.clickhouse_password,
             database=settings.clickhouse_db,
         )
+
+    @classmethod
+    async def _retry_open_clickhouse(cls, settings: Settings, sleep: Sleep) -> Any:
+        """Open ClickHouse with the same backoff as Kafka start."""
+        holder: dict[str, Any] = {}
+
+        async def _once() -> None:
+            holder["client"] = await cls._open_clickhouse(settings)
+
+        await cls._retry_static(
+            _once,
+            "clickhouse connection failed",
+            settings,
+            sleep,
+        )
+        return holder["client"]
 
     async def aclose(self) -> None:
         """Stop Kafka and close ClickHouse. A second call does nothing."""
@@ -328,30 +346,54 @@ class OfflineWriter:
         )
         self.metrics.records.labels(outcome="buffered").inc()
 
+    def _enter_consumer_pause(self) -> None:
+        assignment = list(self.consumer.assignment())
+        if assignment:
+            self.consumer.pause(*assignment)
+        self._consumer_paused = True
+        self.metrics.paused.set(1)
+        logging.getLogger("features.offline").warning("consumer paused")
+
+    def _leave_consumer_pause(self) -> None:
+        assignment = list(self.consumer.assignment())
+        if assignment:
+            self.consumer.resume(*assignment)
+        self._consumer_paused = False
+        self.metrics.paused.set(0)
+        logging.getLogger("features.offline").info("consumer resumed")
+
     async def _flush_with_retry(self) -> None:
+        """Insert with backoff; pause and keep polling so max_poll stays happy (T5.8)."""
         backoff = (
             self.settings.offline_backoff_s
             if self._flush_backoff_s is None
             else self._flush_backoff_s
         )
-        while True:
-            try:
-                await self._flush()
-                self._flush_backoff_s = None
-                return
-            except Exception as exc:
-                if not _is_retryable(exc):
-                    raise
-                self.metrics.flush_failures.inc()
-                self._flush_backoff_s = min(backoff * 2, self.settings.offline_backoff_max_s)
-                logging.getLogger("features.offline").warning(
-                    "flush failed",
-                    exc_info=_exc_info(exc),
-                )
-                await self._refresh_lag()
-                await self._reconnect_clickhouse()
-                await self.sleep(backoff)
-                backoff = self._flush_backoff_s
+        try:
+            while True:
+                try:
+                    await self._flush()
+                    self._flush_backoff_s = None
+                    return
+                except Exception as exc:
+                    if not _is_retryable(exc):
+                        raise
+                    self.metrics.flush_failures.inc()
+                    self._flush_backoff_s = min(backoff * 2, self.settings.offline_backoff_max_s)
+                    logging.getLogger("features.offline").warning(
+                        "flush failed",
+                        exc_info=_exc_info(exc),
+                    )
+                    if not self._consumer_paused:
+                        self._enter_consumer_pause()
+                    await self._refresh_lag()
+                    await self._reconnect_clickhouse()
+                    timeout_ms = max(1, int(backoff * 1000))
+                    await self.consumer.getmany(timeout_ms=timeout_ms, max_records=1)
+                    backoff = self._flush_backoff_s
+        finally:
+            if self._consumer_paused:
+                self._leave_consumer_pause()
 
     async def _reconnect_clickhouse(self) -> None:
         """Replace a dead ClickHouse client after stop/restart (ADR-018)."""

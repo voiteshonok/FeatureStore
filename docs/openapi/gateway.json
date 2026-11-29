@@ -74,43 +74,35 @@
           "ops"
         ],
         "summary": "Ready",
-        "description": "Features and detection each answer /health within one second. 503 uses the same body with status not_ready.",
+        "description": "The gateway process can serve requests (ADR-023). Features and detection are probed for the body only; a down upstream does not change the status code.",
         "operationId": "ready_ready_get",
         "responses": {
           "200": {
-            "description": "Dependencies are up.",
+            "description": "Gateway can serve. Upstream fields are informational.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ReadyBody"
+                },
+                "examples": {
+                  "ok": {
+                    "value": {
+                      "status": "ready",
+                      "features": "ok",
+                      "detection": "ok"
+                    }
+                  },
+                  "upstream_down": {
+                    "value": {
+                      "status": "ready",
+                      "features": "down",
+                      "detection": "ok"
+                    }
+                  }
                 },
                 "example": {
                   "status": "ready",
                   "features": "ok",
-                  "detection": "ok"
-                }
-              }
-            },
-            "headers": {
-              "X-Request-ID": {
-                "description": "Correlation id. Echoed from the request or generated when the header is empty.",
-                "schema": {
-                  "type": "string"
-                },
-                "example": "6f1c2a40-9b17-4e5a-8c31-0a6d4e8b7f22"
-              }
-            }
-          },
-          "503": {
-            "description": "A dependency is down.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ReadyBody"
-                },
-                "example": {
-                  "status": "not_ready",
-                  "features": "down",
                   "detection": "ok"
                 }
               }
@@ -387,6 +379,27 @@
         "responses": {
           "200": {
             "description": "Feature vector.",
+            "headers": {
+              "X-Feature-Source": {
+                "description": "online when Redis served the vector, fallback when the snapshot did, none when both stores failed.",
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "online",
+                    "fallback",
+                    "none"
+                  ]
+                },
+                "example": "online"
+              },
+              "X-Request-ID": {
+                "description": "Correlation id. Echoed from the request or generated when the header is empty.",
+                "schema": {
+                  "type": "string"
+                },
+                "example": "6f1c2a40-9b17-4e5a-8c31-0a6d4e8b7f22"
+              }
+            },
             "content": {
               "application/json": {
                 "schema": {
@@ -415,15 +428,6 @@
                     }
                   }
                 }
-              }
-            },
-            "headers": {
-              "X-Request-ID": {
-                "description": "Correlation id. Echoed from the request or generated when the header is empty.",
-                "schema": {
-                  "type": "string"
-                },
-                "example": "6f1c2a40-9b17-4e5a-8c31-0a6d4e8b7f22"
               }
             }
           },
@@ -1334,10 +1338,7 @@
         "properties": {
           "status": {
             "type": "string",
-            "enum": [
-              "ready",
-              "not_ready"
-            ],
+            "const": "ready",
             "title": "Status"
           },
           "features": {
@@ -1365,7 +1366,7 @@
           "detection"
         ],
         "title": "ReadyBody",
-        "description": "``GET /ready`` body."
+        "description": "``GET /ready`` body. Upstream fields are informational (ADR-023)."
       },
       "AlertDetailOut": {
         "properties": {

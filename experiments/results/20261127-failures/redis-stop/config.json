@@ -1,0 +1,116 @@
+{
+  "GATEWAY_RATE_LIMIT": "400/second",
+  "backfill": {
+    "achieved_tps": 69.52113647990663,
+    "depth": "3m",
+    "send_rate": 2000.0,
+    "tps": 200.0
+  },
+  "baseline_s": 120,
+  "component": "redis",
+  "container_memory_limits": {
+    "baseline-api": "512m",
+    "baseline-writer": "512m",
+    "clickhouse": "4g",
+    "dashboard": "256m",
+    "detection": "512m",
+    "features-api": "1g",
+    "features-offline": "512m",
+    "features-worker": "512m",
+    "gateway": "512m",
+    "ingestion": "512m",
+    "kafka": "2g",
+    "postgres": "8g",
+    "prometheus": "512m",
+    "redis": "3g"
+  },
+  "created_at": "2026-11-27T20:55:59.888027+00:00",
+  "detect_s": 0.005510929999218206,
+  "fault": "stop",
+  "fault_duration_s": 600,
+  "git_sha": "b84a98de3d4064282142b60b8caa9f0756464294",
+  "host": {
+    "cpu_count": 12,
+    "hostname": "hp",
+    "mem_total": "31962696 kB",
+    "platform": "Linux-7.0.0-44-generic-x86_64-with-glibc2.43",
+    "python": "3.13.13"
+  },
+  "journal_by_reason": {
+    "both_stores_down": 2,
+    "no_data": 1488,
+    "redis_breaker_open": 56478,
+    "redis_connection": 4084,
+    "redis_timeout": 50,
+    "writer_lag": 18280
+  },
+  "journal_expected": 40192,
+  "journal_match": true,
+  "journal_unique": 40191,
+  "k3_all": 0.7791164658634538,
+  "k3_fault": 0.9946595460614153,
+  "k3_gate": "PASS",
+  "k6_failed_rate": 0.0,
+  "k6_non_fresh": 38547.0,
+  "l_rps_note": "L=50 from ladder 20261118; F7 VALID pack not available",
+  "phases": [
+    {
+      "ended_unix": 1795812160.8884616,
+      "name": "baseline",
+      "started_unix": 1795812040.8829534
+    },
+    {
+      "ended_unix": 1795812760.926259,
+      "name": "fault",
+      "started_unix": 1795812160.9260998
+    },
+    {
+      "ended_unix": 1795812943.7804852,
+      "name": "recovery",
+      "started_unix": 1795812763.7803373
+    }
+  ],
+  "prober": {
+    "by_phase": {
+      "baseline": {
+        "http_ok": 594,
+        "k3_ok": 126,
+        "status_legal": 594,
+        "total": 594,
+        "value_ok": 126
+      },
+      "fault": {
+        "http_ok": 747,
+        "k3_ok": 745,
+        "status_legal": 745,
+        "total": 749,
+        "value_ok": 745
+      },
+      "recovery": {
+        "http_ok": 898,
+        "k3_ok": 875,
+        "status_legal": 898,
+        "total": 898,
+        "value_ok": 875
+      }
+    },
+    "by_source": {
+      "error": 2,
+      "fallback": 762,
+      "online": 1477
+    },
+    "k3_ok": 1746,
+    "total": 2241
+  },
+  "prober_non_fresh": 1645,
+  "rebalance_gate": "PASS",
+  "rebalances": null,
+  "recover_s": 1.2941573879998032,
+  "recovery_s": 180,
+  "rewind_events": null,
+  "rps": 50,
+  "seed": 42,
+  "short": false,
+  "validity": "VALID",
+  "validity_reasons": []
+}

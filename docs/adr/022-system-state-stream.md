@@ -8,8 +8,9 @@
 
 Operators need to see a stopped component within 10 s without client polling
 (Real-time Analytics forbids scheduled refresh from the browser). Component
-health is not an event stream: it is the result of dependency probes. After
-stage 5 the same channel will carry a `fallback` degradation mode.
+health is not an event stream: it is the result of dependency probes. The same
+channel carries a `fallback` degradation mode when features-api serves from
+ClickHouse ([ADR-023](023-fallback-serving.md)).
 
 ## Decision
 
@@ -21,14 +22,19 @@ stage 5 the same channel will carry a `fallback` degradation mode.
   Prometheus `up` and consumer-lag gauges (`features_consumer_lag`,
   `offline_consumer_lag`) every 5 s. Prometheus moves into the default compose
   stack (no longer `obs`-only).
-- **Infra status** (Kafka, Redis, PostgreSQL) is taken from `/ready` JSON bodies
-  of services that already probe those stores. The gateway never opens
-  connections to foreign stores. ClickHouse has no `/ready` reporter today →
-  status stays `unknown` until a probe exists without direct gateway access.
+- **Infra status** (Kafka, Redis, PostgreSQL, ClickHouse) is taken from `/ready`
+  JSON bodies of services that already probe those stores. The gateway never
+  opens connections to foreign stores. ClickHouse comes from features-api
+  `/ready.clickhouse` (ADR-023); without that field the component stays
+  `unknown`.
 - **SSE** `GET /v1/stream/system`: event `snapshot` on connect, event `change`
-  only when a status flips or lag crosses 1000. Field `mode` is `normal` or
-  `degraded` (any `down`); `fallback` is reserved for stage 5. Session operators
-  only (same RBAC as alert reads). `: ping` every 15 s.
+  only when a status flips or lag crosses 1000. Field `mode`:
+  - `fallback` when features-api `/ready.mode` is `fallback` and every `down`
+    component is in `{Redis, features-worker}` (ADR-023 Redis outage / empty
+    store with ClickHouse still up);
+  - else `degraded` if any component is `down`;
+  - else `normal`.
+  Session operators only (same RBAC as alert reads). `: ping` every 15 s.
 - **Partial results:** if Prometheus is down, `lag` is `null` and HTTP-derived
   statuses still flow. This is intentional Microservices partial availability.
 

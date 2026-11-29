@@ -22,7 +22,9 @@ from gateway.system.state import (
     should_emit_change,
 )
 from schemas import SystemStreamEvent
-from schemas.stream import ComponentStatus
+from schemas.stream import ComponentStatus, SystemMode
+
+_FEATURES_MODES = frozenset({"normal", "degraded", "fallback"})
 
 READY_INTERVAL_S = 2.0
 PROM_INTERVAL_S = 5.0
@@ -33,6 +35,7 @@ _DEP_MAP = {
     "redis": "redis",
     "postgres": "postgres",
     "postgresql": "postgres",
+    "clickhouse": "clickhouse",
 }
 
 Sleep = Callable[[float], Awaitable[None]]
@@ -180,7 +183,8 @@ class SystemCollector:
             logging.getLogger("gateway").warning("%s ready failed", service)
             return ReadyProbe(service=service, status="down", checked_at=now, deps={})
         status: ComponentStatus = "up" if response.status_code == 200 else "down"
-        deps: dict[Literal["kafka", "redis", "postgres"], ComponentStatus] = {}
+        deps: dict[Literal["kafka", "redis", "postgres", "clickhouse"], ComponentStatus] = {}
+        mode: SystemMode | None = None
         try:
             body = response.json()
         except ValueError:
@@ -190,7 +194,17 @@ class SystemCollector:
                 if raw_key not in body:
                     continue
                 deps[mapped] = _normalize_dep(body[raw_key])  # type: ignore[index]
-        return ReadyProbe(service=service, status=status, checked_at=now, deps=deps)
+            if service == "features-api":
+                raw_mode = body.get("mode")
+                if isinstance(raw_mode, str) and raw_mode in _FEATURES_MODES:
+                    mode = raw_mode  # type: ignore[assignment]
+        return ReadyProbe(
+            service=service,
+            status=status,
+            checked_at=now,
+            deps=deps,
+            mode=mode,
+        )
 
     async def _gateway_status(self) -> ComponentStatus:
         if self._pool is None:

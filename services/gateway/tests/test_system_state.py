@@ -1,8 +1,10 @@
-"""System snapshot merge and change detection (ADR-022)."""
+"""System snapshot merge and change detection (ADR-022 / T5.9)."""
 
 from __future__ import annotations
 
 from datetime import UTC, datetime
+
+import pytest
 
 from gateway.system.state import (
     LAG_THRESHOLD,
@@ -10,9 +12,11 @@ from gateway.system.state import (
     ReadyProbe,
     WorkerProbe,
     build_snapshot,
+    mode_for,
     should_emit_change,
 )
 from schemas import ComponentState, SystemStreamEvent
+from schemas.stream import ComponentName, ComponentStatus, SystemMode
 
 
 def _at() -> datetime:
@@ -35,7 +39,8 @@ def _healthy_bundle(*, prom_ok: bool = True, worker_lag: int | None = 0) -> Prob
                 service="features-api",
                 status="up",
                 checked_at=now,
-                deps={"redis": "up", "postgres": "up"},
+                deps={"redis": "up", "postgres": "up", "clickhouse": "up"},
+                mode="normal",
             ),
             "detection": ReadyProbe(
                 service="detection",
@@ -66,16 +71,202 @@ def _by_name(event: SystemStreamEvent) -> dict[str, ComponentState]:
     return {item.name: item for item in event.components}
 
 
+def _component(
+    name: ComponentName,
+    status: ComponentStatus,
+) -> ComponentState:
+    return ComponentState(name=name, status=status, checked_at=_at(), lag=None)
+
+
+@pytest.mark.parametrize(
+    ("features_mode", "downs", "expected"),
+    [
+        (None, frozenset(), "normal"),
+        ("normal", frozenset(), "normal"),
+        ("fallback", frozenset(), "fallback"),
+        ("fallback", frozenset({"Redis"}), "fallback"),
+        ("fallback", frozenset({"features-worker"}), "fallback"),
+        ("fallback", frozenset({"Redis", "features-worker"}), "fallback"),
+        ("fallback", frozenset({"Redis", "Kafka"}), "degraded"),
+        ("fallback", frozenset({"ClickHouse"}), "degraded"),
+        ("fallback", frozenset({"features-api"}), "degraded"),
+        ("normal", frozenset({"Redis"}), "degraded"),
+        (None, frozenset({"Redis"}), "degraded"),
+    ],
+)
+def test_mode_for_table(
+    features_mode: SystemMode | None,
+    downs: frozenset[str],
+    expected: SystemMode,
+) -> None:
+    names: tuple[ComponentName, ...] = (
+        "ingestion",
+        "features-worker",
+        "features-offline",
+        "features-api",
+        "detection",
+        "gateway",
+        "Kafka",
+        "Redis",
+        "PostgreSQL",
+        "ClickHouse",
+    )
+    components = [_component(name, "down" if name in downs else "up") for name in names]
+    assert mode_for(components, features_mode=features_mode) == expected
+
+
 def test_build_snapshot_normal_mode() -> None:
     event = build_snapshot(_healthy_bundle())
     assert event.mode == "normal"
     assert len(event.components) == 10
     assert _by_name(event)["Redis"].status == "up"
-    assert _by_name(event)["ClickHouse"].status == "unknown"
+    assert _by_name(event)["ClickHouse"].status == "up"
     assert _by_name(event)["features-worker"].lag == 0
 
 
-def test_redis_down_sets_degraded() -> None:
+def test_clickhouse_down_from_features_ready() -> None:
+    bundle = _healthy_bundle()
+    now = _at()
+    ready = dict(bundle.ready)
+    ready["features-api"] = ReadyProbe(
+        service="features-api",
+        status="up",
+        checked_at=now,
+        deps={"redis": "up", "postgres": "up", "clickhouse": "down"},
+        mode="fallback",
+    )
+    event = build_snapshot(
+        ProbeBundle(
+            checked_at=now,
+            gateway_status="up",
+            ready=ready,
+            workers=bundle.workers,
+            prom_ok=True,
+        )
+    )
+    assert event.mode == "degraded"
+    assert _by_name(event)["ClickHouse"].status == "down"
+    assert _by_name(event)["Redis"].status == "up"
+
+
+def test_clickhouse_unknown_without_features_dep() -> None:
+    bundle = _healthy_bundle()
+    now = _at()
+    ready = dict(bundle.ready)
+    ready["features-api"] = ReadyProbe(
+        service="features-api",
+        status="up",
+        checked_at=now,
+        deps={"redis": "up", "postgres": "up"},
+        mode="normal",
+    )
+    event = build_snapshot(
+        ProbeBundle(
+            checked_at=now,
+            gateway_status="up",
+            ready=ready,
+            workers=bundle.workers,
+            prom_ok=True,
+        )
+    )
+    assert _by_name(event)["ClickHouse"].status == "unknown"
+
+
+def test_redis_down_with_fallback_mode() -> None:
+    bundle = _healthy_bundle()
+    now = _at()
+    ready = dict(bundle.ready)
+    ready["features-api"] = ReadyProbe(
+        service="features-api",
+        status="up",
+        checked_at=now,
+        deps={"redis": "down", "postgres": "up", "clickhouse": "up"},
+        mode="fallback",
+    )
+    event = build_snapshot(
+        ProbeBundle(
+            checked_at=now,
+            gateway_status="up",
+            ready=ready,
+            workers=bundle.workers,
+            prom_ok=True,
+        )
+    )
+    assert event.mode == "fallback"
+    assert _by_name(event)["features-api"].status == "up"
+    assert _by_name(event)["Redis"].status == "down"
+    assert _by_name(event)["ClickHouse"].status == "up"
+
+
+def test_redis_and_worker_down_still_fallback() -> None:
+    bundle = _healthy_bundle()
+    now = _at()
+    ready = dict(bundle.ready)
+    ready["features-api"] = ReadyProbe(
+        service="features-api",
+        status="up",
+        checked_at=now,
+        deps={"redis": "down", "postgres": "up", "clickhouse": "up"},
+        mode="fallback",
+    )
+    workers = dict(bundle.workers)
+    workers["features-worker"] = WorkerProbe(
+        name="features-worker",
+        status="down",
+        checked_at=now,
+        lag=None,
+    )
+    event = build_snapshot(
+        ProbeBundle(
+            checked_at=now,
+            gateway_status="up",
+            ready=ready,
+            workers=workers,
+            prom_ok=True,
+        )
+    )
+    assert event.mode == "fallback"
+    assert _by_name(event)["features-worker"].status == "down"
+
+
+def test_redis_and_kafka_down_is_degraded() -> None:
+    bundle = _healthy_bundle()
+    now = _at()
+    ready = dict(bundle.ready)
+    ready["features-api"] = ReadyProbe(
+        service="features-api",
+        status="up",
+        checked_at=now,
+        deps={"redis": "down", "postgres": "up", "clickhouse": "up"},
+        mode="fallback",
+    )
+    ready["ingestion"] = ReadyProbe(
+        service="ingestion",
+        status="up",
+        checked_at=now,
+        deps={"kafka": "down", "postgres": "up"},
+    )
+    ready["detection"] = ReadyProbe(
+        service="detection",
+        status="up",
+        checked_at=now,
+        deps={"kafka": "down", "postgres": "up"},
+    )
+    event = build_snapshot(
+        ProbeBundle(
+            checked_at=now,
+            gateway_status="up",
+            ready=ready,
+            workers=bundle.workers,
+            prom_ok=True,
+        )
+    )
+    assert event.mode == "degraded"
+    assert _by_name(event)["Kafka"].status == "down"
+    assert _by_name(event)["Redis"].status == "down"
+
+
+def test_features_api_down_claiming_fallback_is_degraded() -> None:
     bundle = _healthy_bundle()
     now = _at()
     ready = dict(bundle.ready)
@@ -83,7 +274,8 @@ def test_redis_down_sets_degraded() -> None:
         service="features-api",
         status="down",
         checked_at=now,
-        deps={"redis": "down", "postgres": "up"},
+        deps={"redis": "down", "postgres": "up", "clickhouse": "up"},
+        mode="fallback",
     )
     event = build_snapshot(
         ProbeBundle(
@@ -96,7 +288,6 @@ def test_redis_down_sets_degraded() -> None:
     )
     assert event.mode == "degraded"
     assert _by_name(event)["features-api"].status == "down"
-    assert _by_name(event)["Redis"].status == "down"
 
 
 def test_prometheus_down_keeps_statuses_and_null_lag() -> None:
@@ -114,9 +305,10 @@ def test_should_emit_change_on_status_flip() -> None:
     ready = dict(_healthy_bundle().ready)
     ready["features-api"] = ReadyProbe(
         service="features-api",
-        status="down",
+        status="up",
         checked_at=now,
-        deps={"redis": "down", "postgres": "up"},
+        deps={"redis": "down", "postgres": "up", "clickhouse": "up"},
+        mode="fallback",
     )
     after = build_snapshot(
         ProbeBundle(
@@ -127,6 +319,7 @@ def test_should_emit_change_on_status_flip() -> None:
             prom_ok=True,
         )
     )
+    assert after.mode == "fallback"
     assert should_emit_change(before, after) is True
     assert should_emit_change(after, after) is False
 

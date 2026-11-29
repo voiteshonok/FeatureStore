@@ -15,3 +15,13 @@ groups:
           sum(rate(features_values_total{status!="fresh"}[1m]))
           /
           sum(rate(features_values_total[1m]))
+
+  - name: featurestore-alerts
+    rules:
+      - alert: FeaturesFallbackActive
+        expr: rate(features_degraded_responses_total{reason=~"redis_.*|store_uninitialized"}[1m]) > 0
+        for: 30s
+        labels:
+          severity: warning
+        annotations:
+          summary: Features API is serving fallback due to Redis

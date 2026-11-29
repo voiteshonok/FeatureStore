@@ -343,6 +343,4 @@ panels exist, but no Lighthouse report, bundle analysis or Web Workers.
   clears the cookie only.
 - Stream statistics come from one detection process; with several replicas each
   sees only its partitions (ADR-021).
-- `fallback` feature status and degraded read mode are shown by the UI but are
-  produced only after stage 5 (degradation).
 - No i18n: interface text is English.

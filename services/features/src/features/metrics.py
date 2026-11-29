@@ -62,6 +62,12 @@ class ApiMetrics:
             labelnames=("feature", "status"),
             registry=registry,
         )
+        self.degraded_responses = Counter(
+            "features_degraded_responses_total",
+            "Feature responses that were not fully fresh.",
+            labelnames=("reason",),
+            registry=registry,
+        )
 
 
 class WorkerMetrics:
@@ -95,6 +101,21 @@ class WorkerMetrics:
         self.rewind = Counter(
             "features_worker_rewind_events_total",
             "Events replayed because the Redis watermark was behind the committed offset.",
+            registry=registry,
+        )
+        self.rebalances = Counter(
+            "features_worker_rebalances_total",
+            "Kafka consumer rebalances (partitions revoked).",
+            registry=registry,
+        )
+        self.store_uninitialized = Gauge(
+            "features_store_uninitialized",
+            "1 when fs:meta is missing and the online writer must not apply.",
+            registry=registry,
+        )
+        self.paused = Gauge(
+            "features_worker_paused",
+            "1 when the online consumer is paused waiting on Redis (T5.8).",
             registry=registry,
         )
 
@@ -146,6 +167,11 @@ class OfflineMetrics:
             "offline_records_total",
             "Records handled by the offline writer.",
             labelnames=("outcome",),
+            registry=registry,
+        )
+        self.paused = Gauge(
+            "features_offline_paused",
+            "1 when the offline consumer is paused waiting on ClickHouse (T5.8).",
             registry=registry,
         )
 

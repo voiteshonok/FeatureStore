@@ -16,7 +16,7 @@ from testcontainers.community.redis import RedisContainer
 
 from features.offline import event_row, snapshot_row
 from features.windows import card_key, merchant_features_key, to_epoch_ms
-from features.worker import apply_event, load_script
+from features.worker import apply_event, load_script, write_store_meta
 from pan_scan.scan import (
     ClickHouseSource,
     RedisSource,
@@ -163,6 +163,8 @@ async def test_clean_apply_and_offline_rows_find_nothing(
     event = _make_event()
     async_redis = AsyncRedis.from_url(redis_url, decode_responses=True)
     try:
+        # T5.7: apply.lua refuses writes until fs:meta exists.
+        await write_store_meta(async_redis, source="bootstrap")
         sha = await load_script(async_redis)
         outcome = await apply_event(
             async_redis,

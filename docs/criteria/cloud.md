@@ -228,6 +228,16 @@ with `--wait` on healthchecks → set operator passwords → check DNS and
 | Cost considerations | ✅ | Deployed resources, budget, tags, teardown |
 | Screenshots of the cloud environment with secrets hidden | ⚠️ | Not added yet |
 | Scripts for full reproducibility | ✅ | `infra/aws/` |
+| Screenshots of the cloud environment with secrets hidden | ✅ | ; [aws-resources](../assets/) |
+
+
+## Evidence
+| Screenshot | Shows |
+| --- | --- |
+| ![EC2](../assets/ec2.png) | Instance |
+| ![IAM](../assets/iam.png) | Instance role with SSM core and inline least-privilege policy |
+| ![Parameters](../assets/parameter-store.png) | Parameters as SecureString, values hidden |
+| ![S3](../assets/s3.png) | Daily Postgres dumps |
 
 ## Known limitations
 

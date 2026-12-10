@@ -1,0 +1,11 @@
+[Unit]
+Description=FeatureStore: daily Postgres dump to S3
+
+[Timer]
+OnCalendar=*-*-* 03:00:00 UTC
+RandomizedDelaySec=10min
+# Run at boot if the instance was stopped at 03:00.
+Persistent=true
+
+[Install]
+WantedBy=timers.target

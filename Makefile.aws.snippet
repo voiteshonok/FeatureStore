@@ -1,0 +1,20 @@
+# --- append to Makefile; add the targets to .PHONY ---------------------------
+# AWS (docs/guides/deploy-aws.md). All of them run on the laptop.
+AWS_PROFILE ?= featurestore
+
+aws-params:   ## make aws-params ARGS="--set DOMAIN=fs.example.com --set GIT_REF=main"
+	AWS_PROFILE=$(AWS_PROFILE) bash infra/aws/put-params.sh $(ARGS)
+
+aws-provision:   ## BUDGET_EMAIL=me@example.com make aws-provision
+	AWS_PROFILE=$(AWS_PROFILE) bash infra/aws/provision.sh
+
+aws-deploy:   ## make aws-deploy TAG=v0.6.0
+	@test -n "$(TAG)" || (echo "set TAG=<branch|tag|commit>" >&2; exit 1)
+	AWS_PROFILE=$(AWS_PROFILE) bash infra/aws/remote-deploy.sh "$(TAG)"
+
+aws-teardown:   ## make aws-teardown ARGS=--delete-backups
+	AWS_PROFILE=$(AWS_PROFILE) bash infra/aws/teardown.sh $(ARGS)
+
+# Local check of the prod override: self-signed certificate from Caddy's internal CA.
+prod-local:
+	DOMAIN=localhost docker compose -f infra/docker-compose.yml -f infra/compose.prod.yml up -d --wait

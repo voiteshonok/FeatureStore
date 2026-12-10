@@ -4,7 +4,7 @@
 
 ### Status
 
-Status: Accepted · Date: 2026-11-29 · Category: **Containerization (Compose stack + multi-stage images)**
+Status: Accepted · Date: 2026-12-10 · Category: **Containerization (Compose stack + multi-stage images)**
 
 ### Context
 
@@ -17,7 +17,8 @@ tolerance: every experiment stops, pauses or kills one component and watches the
 rest. That needs each process in its own failure domain, a reproducible way to
 start the whole stack on any machine, and a one-command way to stop or restart a
 single component. The same artefacts must run unchanged on the author's laptop,
-in CI (nightly e2e) and on a public cloud host.
+in CI (nightly e2e) and on a public cloud host (AWS EC2, see
+[cloud.md](cloud.md)).
 
 ### Decision
 
@@ -38,8 +39,15 @@ local scripts (`k6`, `pan_scan`, experiments). Isolation still holds by
 membership: `dashboard` is only on `edge` and cannot resolve data-plane names
 such as `redis`.
 
-A production override with TLS termination is planned (`infra/compose.prod.yml`
-+ Caddy) but is **not in the repository yet**.
+Production runs the same stack with an override file, `infra/compose.prod.yml`,
+applied on top of the base file (`docker compose -f infra/docker-compose.yml -f
+infra/compose.prod.yml`). It adds Caddy as the only container with public ports
+(TLS from Let's Encrypt), removes the host ports of gateway and dashboard
+(`ports: !reset []`), removes the development fallback API key, sets the
+`Secure` cookie flag, lowers memory limits to fit a 16 GB host, and adds
+`simulator-live`, a 24/7 traffic generator. In production `infra/.env` and
+`secrets/` are written from AWS Parameter Store by `infra/aws/fetch-env.sh`
+instead of `make secret`.
 
 ### Alternatives considered
 
@@ -69,7 +77,8 @@ flowchart LR
   user([Browser / API client])
 
   subgraph edge[network: edge]
-    dashboard["dashboard :8080 (host 8081)"]
+    caddy["caddy :80/:443 (prod only)"]
+    dashboard["dashboard :8080 (host 8081 locally)"]
     gateway["gateway :8080"]
   end
 
@@ -80,7 +89,7 @@ flowchart LR
     foffline[features-offline]
     detection["detection :8002"]
     prometheus["prometheus :9090"]
-    simulator["simulator (profile sim)"]
+    simulator["simulator (profile sim) / simulator-live (prod)"]
   end
 
   subgraph data[network: data]
@@ -90,8 +99,9 @@ flowchart LR
     postgres[("postgres :5432")]
   end
 
-  user --> dashboard --> gateway
-  user --> gateway
+  user -- "locally" --> dashboard --> gateway
+  user -- "prod: HTTPS" --> caddy --> dashboard
+  caddy --> gateway
   gateway --> fapi & detection & ingestion
   simulator --> ingestion
   ingestion --> kafka
@@ -109,8 +119,8 @@ Network membership (from `infra/docker-compose.yml`):
 
 | Network | Members |
 | --- | --- |
-| `edge` | `gateway`, `dashboard` |
-| `app` | `ingestion`, `features-worker`, `features-offline`, `features-api`, `detection`, `gateway`, `prometheus`, `simulator`, `baseline-writer`, `baseline-api` |
+| `edge` | `gateway`, `dashboard`; `caddy` in production |
+| `app` | `ingestion`, `features-worker`, `features-offline`, `features-api`, `detection`, `gateway`, `prometheus`, `simulator`, `baseline-writer`, `baseline-api`; `simulator-live` in production |
 | `data` | `kafka`, `redis`, `clickhouse`, `postgres`, plus every app service that needs stores (`ingestion`, features-*, `detection`, `gateway`, baseline-*) |
 
 Build pipeline (product Python images + simulator):
@@ -161,7 +171,8 @@ Tags: `featurestore/<service>:${IMAGE_TAG}`; `IMAGE_TAG` defaults to `dev`
 locally (`infra/.env.example`). No image runs as `latest`.
 
 Third-party images (pinned): `apache/kafka:3.9.0`, `redis:8.2`,
-`clickhouse/clickhouse-server:25.3`, `postgres:17`, `prom/prometheus:v3.16.0`.
+`clickhouse/clickhouse-server:25.3`, `postgres:17`, `prom/prometheus:v3.16.0`,
+and in production `caddy:2.10`.
 
 ## Containers
 
@@ -180,6 +191,8 @@ Third-party images (pinned): `apache/kafka:3.9.0`, `redis:8.2`,
 | dashboard | SPA | 8081 → 8080 | — | `wget /` | 256 MB |
 | prometheus | Metrics, recording/alert rules | 127.0.0.1:9090 | `prometheus-data`, config (ro) | `/-/ready` | 512 MB |
 | simulator | Traffic generator (one-shot, profile `sim`) | — | — | none (one-shot) | none |
+| caddy (prod) | TLS termination, routing to dashboard / gateway | 80, 443 on all interfaces | `caddy-data` (certificates), `caddy-config`, `Caddyfile` (ro) | admin API `/config/` | 128 MB |
+| simulator-live (prod) | 24/7 traffic, `SIM_TPS` events/s, 24 h runs restarted by Docker | — | — | none (restart policy) | 256 MB |
 | baseline-writer / baseline-api | SQL baseline (profile `baseline`) | api: 127.0.0.1:8003 | — | process / `GET /ready` | 512 MB each |
 
 Every Python service also exposes Prometheus metrics on internal port 9000.
@@ -193,11 +206,31 @@ container (same anchor). Note: `docker kill` / `docker stop` mark a container as
 intentionally stopped under Docker Engine, so `unless-stopped` does not restart
 after those commands; crash/daemon restart/host reboot are the relevant checks.
 
+### Production override (`infra/compose.prod.yml`)
+
+| Service | Change | Reason |
+| --- | --- | --- |
+| caddy | New; only container with published ports (80, 443) | TLS, HSTS, one public entry point |
+| gateway, dashboard | `ports: !reset []`; gateway `GATEWAY_COOKIE_SECURE=true`, `GATEWAY_API_KEYS` without fallback | Reachable only through Caddy; no development key or insecure cookie in production |
+| kafka | Heap `-Xms512m -Xmx768m`, limit 2 GB; healthcheck runs its JVM with its own 128 MB heap, every 15 s, timeout 20 s | The healthcheck is a second JVM in the same container; inheriting the broker heap made it time out |
+| redis | `--maxmemory 1536mb --maxmemory-policy noeviction`, limit 2 GB | Explicit cap below the container limit; no silent eviction of features |
+| clickhouse | Limit 3 GB | Fit on 16 GB |
+| postgres | `shared_buffers=256MB`, `effective_cache_size=768MB`, limit 1 GB | Small OLTP load in production |
+| features-api | `FEATURES_API_WORKERS` from Parameter Store, `1` in production | Uvicorn's supervisor kills workers that do not start within 5 s on a busy host; one worker covers 20 events/s |
+| prometheus | `--storage.tsdb.retention.time=7d` | Bounded disk use |
+| simulator-live | New; `--tps ${SIM_TPS} --duration 24h --anomalies`, `restart: unless-stopped` | Continuous stream for the public stand |
+
+Sum of production memory limits: **12.6 GB** on a 16 GB host (kafka 2 + redis 2 +
+clickhouse 3 + postgres 1 + features-api 1 + five services × 0.5 + prometheus 0.5
++ dashboard 0.25 + simulator-live 0.25 + caddy 0.125).
+
 ## Environment variables
 
-All variables come from `infra/.env` (gitignored). `make secret` creates it from
-`infra/.env.example` and replaces every `*_PASSWORD` with a random value;
-compose fails fast (`${VAR:?run make secret}`) when a required secret is missing.
+All variables come from `infra/.env` (gitignored). Locally `make secret` creates
+it from `infra/.env.example` and replaces every `*_PASSWORD` with a random value.
+In production `infra/aws/fetch-env.sh` writes it from AWS Parameter Store
+(`/featurestore/prod/*`, secrets as `SecureString`) on every deploy. Compose
+fails fast (`${VAR:?…}`) when a required value is missing.
 
 ### Stack-level (`infra/.env`)
 
@@ -215,7 +248,11 @@ compose fails fast (`${VAR:?run make secret}`) when a required secret is missing
 | `GATEWAY_API_KEYS` | gateway | `client:key` pairs for machine clients | `scoring:dev-scoring-key` (dev fallback in compose) | yes |
 | `GATEWAY_RATE_LIMIT` | gateway | Per-client limit | `100/second` | no |
 | `GATEWAY_COOKIE_SECURE` | gateway | `Secure` flag on session cookie | `false` locally | no |
-| `FEATURES_API_WORKERS` | features-api | Uvicorn worker processes | `4` | no |
+| `FEATURES_API_WORKERS` | features-api | Uvicorn worker processes | `4` locally, `1` in production | no |
+| `DOMAIN` | caddy (prod) | Public host name for TLS | — (required in prod) | no |
+| `SIM_TPS` | simulator-live (prod) | Continuous traffic rate | `20` | no |
+| `RAW_RETENTION_MS`, `UPDATES_RETENTION_MS` | `infra/aws/deploy.sh` (prod) | Kafka retention set on deploy | 3 days, 2 days | no |
+| `BACKUP_BUCKET` | `infra/aws/backup.sh` (prod) | S3 bucket for Postgres dumps | `featurestore-<account>-backups` | no |
 | `OFFLINE_BATCH_ROWS`, `OFFLINE_FLUSH_INTERVAL_S`, `OFFLINE_BACKOFF_S`, `OFFLINE_BACKOFF_MAX_S` | features-offline | Batch size, flush interval, retry backoff | `5000`, `1`, `0.5`, `10` | no |
 
 ### Container-level (set in compose, derived from the above)
@@ -256,7 +293,7 @@ Read from settings classes / lifespan; not all are set in compose.
 
 | Secret | Mounted into | Source |
 | --- | --- | --- |
-| `hmac_key` | ingestion (`/run/secrets/hmac_key`) | `secrets/hmac_key`, created by `make secret` |
+| `hmac_key` | ingestion (`/run/secrets/hmac_key`) | `secrets/hmac_key`: `make secret` locally; `fetch-env.sh` from Parameter Store in production (mode 0400, owner uid 10001) |
 | `jwt_secret` | gateway (`/run/secrets/jwt_secret`) | `secrets/jwt_secret`, same |
 
 No secret is baked into an image: `secrets/` and `infra/.env` are in
@@ -269,6 +306,7 @@ No secret is baked into an image: `secrets/` and `infra/.env` are in
 | Minimum (stack up, light demo traffic) | 2 vCPU (practical) | 12 GB Docker memory recommended | 20 GB free |
 | Recommended (K1–K3 experiments, 200 TPS) | 4 vCPU | 16 GB | 60 GB |
 | Sum of memory limits (caps, not usage) | — | ~21.25 GB base stack (kafka 2 + redis 3 + clickhouse 4 + postgres 8 + services 4.25) | — |
+| Production host (AWS) | 4 vCPU (t3.xlarge) | 16 GB; production limits sum to 12.6 GB | 80 GB gp3 |
 
 Runtime `docker stats` during a sustained `make demo` was not captured in this
 fill-in pass; limits above are from compose, not measured usage.
@@ -293,6 +331,10 @@ make up       # infra first, topics, then services; waits for healthchecks
 make demo     # 5 minutes of simulated traffic at 50 TPS
 make down
 ```
+
+Production: `bash infra/aws/deploy.sh <git-ref>` on the instance or
+`bash infra/aws/remote-deploy.sh <git-ref>` from a laptop; see
+[docs/guides/deploy-aws.md](../guides/deploy-aws.md).
 
 Full instructions: [README](../../README.md). Image size / build timing report:
 `infra/scripts/image-report.sh`.
@@ -330,12 +372,12 @@ Full instructions: [README](../../README.md). Image size / build timing report:
 | --- | --- | --- |
 | Secrets in Dockerfile / image / commits | ✅ none | `.env` and `secrets/` gitignored and dockerignored |
 | `--privileged` | ✅ not used | |
-| Default passwords left in containers | ⚠️ | Infra passwords are random (`make secret`); the compose fallback `GATEWAY_API_KEYS=scoring:dev-scoring-key` is a local default and should not ship to a reachable host |
+| Default passwords left in containers | ✅ | Infra passwords random (`make secret` / Parameter Store); in production the fallback API key is removed (`${GATEWAY_API_KEYS:?}`) and the seeded dashboard passwords are replaced on every deploy (`set-operator-passwords.sh`). The development fallback `scoring:dev-scoring-key` remains only in the local base file |
 | Root without justification | ✅ | Own images non-root; official infra images drop privileges in their entrypoints |
 | `latest` in production | ✅ | |
 | Hardcoded paths / URLs | ✅ | All via ENV |
 | Stateful without volumes | ✅ | |
-| Fat container | ✅ | One process type per container; features-api runs uvicorn workers under the uvicorn master process |
+| Fat container | ✅ | One process type per container; features-api runs uvicorn workers under the uvicorn master locally and a single process in production |
 | node_modules / venv / .git in image | ✅ | `.dockerignore` |
 | Ignored layer order | ✅ | Product services + simulator; baseline still fat COPY |
 | Package cache left in image | ✅ | |
@@ -355,13 +397,13 @@ Full instructions: [README](../../README.md). Image size / build timing report:
 | | Custom base image | ❌ | |
 | | Build pipeline that cleans old images | ❌ | `infra/scripts/image-report.sh` reports sizes/times; it does not prune |
 | Production-ready | Healthcheck for each container | ⚠️ | All long-running containers; workers check process liveness only |
-| | Resource limits | ⚠️ | Memory on every long-running container; CPU not set; simulator has no memory limit |
+| | Resource limits | ⚠️ | Memory on every long-running container including production-only ones; CPU not set; the one-shot `simulator` has no limit |
 | | Graceful shutdown with signal handling | ✅ | See restrictions table |
 | | Restart policies | ✅ | `unless-stopped` on long-running services via `x-service-defaults` |
 | | Structured JSON logging | ✅ | JSON logs to stdout in every service |
-| Extended configuration | Separate compose files per environment | ⚠️ | Base compose + profiles `sim` / `baseline`; `compose.prod.yml` not in repo yet |
-| | Override files | ⚠️ | Planned prod override not present |
-| | Secrets management | ✅ | Docker secrets locally; compose `${VAR:?…}` for passwords |
+| Extended configuration | Separate compose files per environment | ✅ | `infra/docker-compose.yml` (local, CI) + `infra/compose.prod.yml` (AWS); profiles `sim`, `baseline` |
+| | Override files | ✅ | Production override, see Production override |
+| | Secrets management | ✅ | Docker secrets; locally `make secret`, in production AWS Parameter Store `SecureString`; compose `${VAR:?…}` |
 | | Network isolation | ✅ | Three networks; dashboard edge-only; `data` not `internal: true` (host-port fallback) |
 | Monitoring | Prometheus metrics | ✅ | Every service on :9000, `infra/prometheus/` |
 | | Centralized logging | ❌ | |
@@ -379,11 +421,13 @@ Full instructions: [README](../../README.md). Image size / build timing report:
 | Memory limits sum above host RAM | Limits are caps, not reservations; under full load the host can still swap | Lower Postgres/ClickHouse limits on smaller hosts |
 | Baseline Dockerfiles still fat-copy workspace trees | Extra build context / weaker cache for baseline profile only | Apply the same two-phase uv pattern as product services |
 | No image vulnerability scan in CI | CVEs found only manually | Trivy step in CI |
-| Prod TLS compose not in repo | Public HTTPS path is not reproducible from this tree alone | Add `infra/compose.prod.yml` + deploy guide when the cloud stage lands |
+| Images built on the production host | Deploy needs PyPI / npm and takes 2–3 min after code changes | Build in CI, push to a registry (Amazon ECR), pull on deploy |
+| features-api single process in production | No parallelism inside the API container | Start via the uvicorn CLI (no double import) or raise the worker healthcheck timeout; scale containers instead |
 
 ## References
 
-- [infra/docker-compose.yml](../../infra/docker-compose.yml)
+- [infra/docker-compose.yml](../../infra/docker-compose.yml), [infra/compose.prod.yml](../../infra/compose.prod.yml), [infra/Caddyfile](../../infra/Caddyfile)
+- [docs/criteria/cloud.md](cloud.md), [docs/guides/deploy-aws.md](../guides/deploy-aws.md)
 - [infra/.env.example](../../infra/.env.example)
 - [infra/scripts/image-report.sh](../../infra/scripts/image-report.sh)
 - Dockerfiles: `services/*/Dockerfile*`, `dashboard/Dockerfile`, `simulator/Dockerfile`, `experiments/baseline/Dockerfile*`

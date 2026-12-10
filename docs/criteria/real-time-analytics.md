@@ -4,7 +4,7 @@
 
 ### Status
 
-Status: Accepted · Date: 2026-12-04 · Category: **Stream processing + server push (Kafka → Redis windows → SSE)**
+Status: Accepted · Date: 2026-12-10 · Category: **Stream processing + server push (Kafka → Redis windows → SSE)**
 
 ### Context
 
@@ -107,9 +107,11 @@ flowchart LR
 The source is a payment simulator that sends card authorisations at a configured
 rate with realistic distributions (card population, merchants, amounts, declines,
 duplicates, late events) and optional anomaly scenarios: velocity bursts on one
-card, merchants with a high decline rate, impossible travel. It runs for a given
-duration at a given rate (`make demo`: 50 events/s for 5 minutes with anomalies);
-a separate `burst` command sends one velocity burst on demand.
+card, merchants with a high decline rate, impossible travel. On the public stand it runs
+without stopping (`simulator-live` in `infra/compose.prod.yml`: 20 events/s,
+anomalies on, restarted every 24 h with a new run id so event ids never repeat).
+Locally it runs for a given duration (`make demo`: 50 events/s for 5 minutes); a
+separate `burst` command sends one velocity burst on demand.
 
 Synthetic data is a requirement, not a shortcut: real PANs may not leave a PCI DSS
 environment. Every synthetic event still goes through validation, tokenisation,
@@ -231,6 +233,23 @@ running system exposes its own delay:
 
 ## How to see it
 
+**Public stand:** `https://featurestore-vv.duckdns.org` — live traffic 24/7.
+Reviewers log in with the `viewer` account sent with the submission (read-only
+role). The Overview tiles and charts move without a reload; new alerts appear in
+Recent alerts and as a banner on the Alerts page.
+
+An on-demand alert on the stand (operator, Session Manager shell on the instance;
+use a new `--card-index` each time: one card has at most one open alert per rule):
+
+```bash
+cd /opt/featurestore && IMAGE_TAG=$(git describe --tags --always --dirty) \
+  docker compose -f infra/docker-compose.yml -f infra/compose.prod.yml --profile sim \
+  run --rm --no-deps simulator burst --card-index 12345 --count 12 --seed 42 \
+  --url http://ingestion:8000
+```
+
+**Locally:**
+
 ```bash
 make secret && make up   # stack, dashboard on http://localhost:8081
 make demo                # 50 events/s for 5 min with anomaly scenarios
@@ -250,7 +269,7 @@ start detection again and the stream resumes on its own.
 
 | # | Requirement | Status | Evidence |
 | --- | --- | --- | --- |
-| 1 | At least one real event type in near real-time | ✅ | Card payments, `POST /v1/events` → `transactions.raw` |
+| 1 | At least one real event type in near real-time | ✅ | Card payments, `POST /v1/events` → `transactions.raw`; continuous on the public stand (`simulator-live`) |
 | 2 | Full event path: source + trigger → backend → channel → UI | ✅ | Event path |
 | 3 | What is real-time and the target delay, with reasoning | ✅ | What counts as real-time |
 | 4 | Event source and transfer format | ✅ | Event source and data format; AsyncAPI files |
@@ -297,9 +316,6 @@ start detection again and the stream resumes on its own.
 | Fan-out not load-tested | Behaviour with hundreds of real browsers on one host not observed | Load test with an SSE client pool |
 | `impossible_travel` rule disabled | Geo velocity is computed but does not raise alerts | Enable after threshold tuning |
 | Synthetic event source | Distributions are modelled, not observed | Replay of an anonymised real dataset |
-| No public deployment yet | The stream runs locally; experts start it with `make up` + `make demo` | Cloud criterion: AWS deployment with a 24/7 generator (`simulator-live`) |
-| Demo traffic is time-bounded | `make demo` stops after 5 minutes | Continuous generator in the production compose override |
-| No screenshots or screen recordings in the repository yet | Evidence is the code, the tests and a local run | Add captures from the public stand |
 
 ## References
 

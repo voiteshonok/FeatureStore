@@ -23,8 +23,10 @@ umask 077
 WORK="$(mktemp -d /run/featurestore-env.XXXXXX)" # tmpfs: plaintext never hits the disk here
 trap 'rm -rf "$WORK"' EXIT
 
-aws ssm get-parameters-by-path --region "$AWS_REGION" --path "$PARAM_PREFIX" --recursive --with-decryption \
-  --query 'Parameters[].[Name,Value]' --output text >"$WORK/params"
+# Captured through a pipe, not redirected into a file: the snap build of the AWS CLI
+# can exit 0 with an empty file when its stdout is a file under /run.
+params="$(aws ssm get-parameters-by-path --region "$AWS_REGION" --path "$PARAM_PREFIX" \
+  --recursive --with-decryption --query 'Parameters[].[Name,Value]' --output text)"
 
 ENV_TMP="$WORK/env"
 {
@@ -45,14 +47,14 @@ while IFS=$'\t' read -r name value; do
     OPERATOR_*) ;;
     *) printf '%s=%s\n' "$key" "$value" >>"$ENV_TMP" ;;
   esac
-done <"$WORK/params"
+done <<<"$params"
 
 missing=""
 for key in $REQUIRED; do
   [[ "$found" == *" $key "* ]] || missing="$missing $key"
 done
 if [[ -n "$missing" ]]; then
-  log "read $(grep -c . "$WORK/params" || true) parameters from $PARAM_PREFIX in $AWS_REGION ($(command -v aws))"
+  log "read $(grep -c . <<<"$params" || true) parameters from $PARAM_PREFIX in $AWS_REGION ($(command -v aws))"
   log "keys seen:$found"
   die "missing in Parameter Store:$missing (run infra/aws/put-params.sh)"
 fi

@@ -5,6 +5,9 @@
 
 export AWS_REGION="${AWS_REGION:-eu-north-1}"
 
+# Older CLI builds read only AWS_DEFAULT_REGION, and it overrides ~/.aws/config.
+export AWS_DEFAULT_REGION="$AWS_REGION"
+
 PARAM_PREFIX="${PARAM_PREFIX:-/featurestore/prod}"
 PROJECT_TAG="${PROJECT_TAG:-featurestore}"
 

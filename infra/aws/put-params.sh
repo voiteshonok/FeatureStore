@@ -62,7 +62,7 @@ prod_default() {
     GATEWAY_COOKIE_SECURE) echo "true" ;;
     GATEWAY_RATE_LIMIT) echo "100/second" ;;
     SIM_TPS) echo "20" ;;
-    FEATURES_API_WORKERS) echo "2" ;;
+    FEATURES_API_WORKERS) echo "1" ;;
     RAW_RETENTION_MS) echo "259200000" ;;     # 3 days
     UPDATES_RETENTION_MS) echo "172800000" ;; # 2 days
     BACKUP_BUCKET) echo "featurestore-${ACCOUNT_ID}-backups" ;;

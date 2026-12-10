@@ -1,0 +1,149 @@
+# Production override for the AWS instance (one EC2 host, 16 GiB RAM, 20 events/s).
+#   docker compose -f infra/docker-compose.yml -f infra/compose.prod.yml up -d --wait
+# infra/aws/deploy.sh always uses both files.
+#
+# Changes against docker-compose.yml:
+# - caddy terminates TLS (Let's Encrypt) and is the only container with public ports;
+#   gateway and dashboard lose their host ports;
+# - no fallback API key; secure session cookie;
+# - memory limits sum to ~12 GiB instead of ~21 GiB (headroom for the OS and page cache);
+# - simulator-live sends SIM_TPS events/s around the clock (restarted every 24 h).
+# Requires Docker Compose 2.24+ (`!reset`).
+
+x-prod-logging: &prod-logging
+  driver: json-file
+  options:
+    max-size: "20m"
+    max-file: "3"
+
+services:
+  caddy:
+    image: caddy:2.10
+    restart: unless-stopped
+    logging: *prod-logging
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DOMAIN: ${DOMAIN:?set DOMAIN in Parameter Store}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      dashboard:
+        condition: service_started
+      gateway:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:2019/config/"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+      start_period: 10s
+    deploy:
+      resources:
+        limits:
+          memory: 128m
+    networks:
+      - edge
+
+  gateway:
+    ports: !reset []
+    environment:
+      GATEWAY_API_KEYS: ${GATEWAY_API_KEYS:?set GATEWAY_API_KEYS in Parameter Store}
+      GATEWAY_COOKIE_SECURE: "true"
+
+  dashboard:
+    ports: !reset []
+
+  kafka:
+    environment:
+      KAFKA_HEAP_OPTS: -Xms512m -Xmx768m
+    deploy:
+      resources:
+        limits:
+          memory: 1536m
+
+  redis:
+    command:
+      [
+        "redis-server",
+        "--appendonly",
+        "yes",
+        "--requirepass",
+        "${REDIS_PASSWORD:?run make secret}",
+        "--maxmemory",
+        "1536mb",
+        "--maxmemory-policy",
+        "noeviction",
+      ]
+    deploy:
+      resources:
+        limits:
+          memory: 2g
+
+  clickhouse:
+    deploy:
+      resources:
+        limits:
+          memory: 3g
+
+  postgres:
+    command:
+      [
+        "postgres",
+        "-c",
+        "shared_buffers=256MB",
+        "-c",
+        "effective_cache_size=768MB",
+      ]
+    shm_size: 256mb
+    deploy:
+      resources:
+        limits:
+          memory: 1g
+
+  features-api:
+    environment:
+      FEATURES_API_WORKERS: ${FEATURES_API_WORKERS:-2}
+
+  prometheus:
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=7d
+
+  simulator-live:
+    build:
+      context: ..
+      dockerfile: simulator/Dockerfile
+    image: featurestore/simulator:${IMAGE_TAG:-dev}
+    restart: unless-stopped
+    logging: *prod-logging
+    # Each 24 h run gets a random run_id, so event ids never repeat after a restart.
+    command:
+      [
+        "--tps",
+        "${SIM_TPS:-20}",
+        "--duration",
+        "24h",
+        "--seed",
+        "42",
+        "--anomalies",
+        "--url",
+        "http://ingestion:8000",
+      ]
+    depends_on:
+      ingestion:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          memory: 256m
+    networks:
+      - app
+
+volumes:
+  caddy-data:
+  caddy-config:

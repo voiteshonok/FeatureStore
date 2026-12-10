@@ -1,0 +1,10 @@
+[Unit]
+Description=FeatureStore: Postgres dump to S3
+Wants=network-online.target
+After=network-online.target docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin
+ExecStart=/usr/bin/bash /opt/featurestore/infra/aws/backup.sh

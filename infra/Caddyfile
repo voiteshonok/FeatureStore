@@ -1,0 +1,27 @@
+# Public entry point (compose.prod.yml). Caddy gets and renews the Let's Encrypt
+# certificate for {$DOMAIN} by itself and redirects http to https.
+# Needs: an A record for DOMAIN pointing at the Elastic IP, and ports 80 and 443 open.
+
+{$DOMAIN} {
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+
+	# Machine clients (X-API-Key) and API docs go straight to the gateway.
+	@gateway path /v1/* /docs /docs/* /openapi.json /redoc
+	handle @gateway {
+		reverse_proxy gateway:8080
+	}
+
+	# Dashboard SPA; its nginx proxies /api/* (including SSE) to the gateway.
+	# No `encode` here: compression would buffer the SSE streams.
+	handle {
+		reverse_proxy dashboard:8080
+	}
+
+	log {
+		output stdout
+		format console
+	}
+}

@@ -4,7 +4,6 @@
 # shellcheck disable=SC2034  # used by the scripts that source this file
 
 export AWS_REGION="${AWS_REGION:-eu-north-1}"
-
 # Older CLI builds read only AWS_DEFAULT_REGION, and it overrides ~/.aws/config.
 export AWS_DEFAULT_REGION="$AWS_REGION"
 

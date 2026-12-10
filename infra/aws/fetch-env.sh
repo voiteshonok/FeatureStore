@@ -23,7 +23,7 @@ umask 077
 WORK="$(mktemp -d /run/featurestore-env.XXXXXX)" # tmpfs: plaintext never hits the disk here
 trap 'rm -rf "$WORK"' EXIT
 
-aws ssm get-parameters-by-path --path "$PARAM_PREFIX" --recursive --with-decryption \
+aws ssm get-parameters-by-path --region "$AWS_REGION" --path "$PARAM_PREFIX" --recursive --with-decryption \
   --query 'Parameters[].[Name,Value]' --output text >"$WORK/params"
 
 ENV_TMP="$WORK/env"
@@ -51,7 +51,11 @@ missing=""
 for key in $REQUIRED; do
   [[ "$found" == *" $key "* ]] || missing="$missing $key"
 done
-[[ -z "$missing" ]] || die "missing in Parameter Store:$missing (run infra/aws/put-params.sh)"
+if [[ -n "$missing" ]]; then
+  log "read $(grep -c . "$WORK/params" || true) parameters from $PARAM_PREFIX in $AWS_REGION ($(command -v aws))"
+  log "keys seen:$found"
+  die "missing in Parameter Store:$missing (run infra/aws/put-params.sh)"
+fi
 
 install -d -m 0700 -o root -g root "$APP_DIR/secrets"
 for name in hmac_key jwt_secret; do

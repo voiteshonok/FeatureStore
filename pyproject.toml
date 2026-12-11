@@ -47,6 +47,7 @@ testpaths = [
     "experiments/k1_k2/tests",
     "experiments/failures/tests",
     "tools/pan_scan/tests",
+    "tools/seed_log/tests",
     "tests/docs",
     "tests/e2e",
 ]
@@ -99,6 +100,7 @@ select = ["E", "F", "I", "B", "UP", "S", "ASYNC"]
 "experiments/k1_k2/run.py" = ["S603", "S607"]
 "experiments/k1_k2/ladder.py" = ["S603", "S607"]
 "experiments/failures/*.py" = ["S603", "S607"]
+"tools/seed_log/seed.py" = ["S603", "S607"]
 
 [tool.mypy]
 python_version = "3.12"

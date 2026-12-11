@@ -4,7 +4,7 @@ PROFILES := --profile baseline --profile sim
 KAFKA_BOOTSTRAP := localhost:9092
 KAFKA_TOPICS := /opt/kafka/bin/kafka-topics.sh
 
-.PHONY: up down logs ps topics secret lint typecheck test test-int test-e2e clean openapi docs-lint docs-build docs-mock pan-scan audit obs-up baseline-up backfill demo exp-k1k2 exp-k1k2-short exp-ladder exp-failure exp-failures-all chaos-redis-stop chaos-redis-start chaos-redis-flush
+.PHONY: up down logs ps topics secret lint typecheck test test-int test-e2e clean openapi docs-lint docs-build docs-mock pan-scan audit obs-up baseline-up backfill seed-log demo exp-k1k2 exp-k1k2-short exp-ladder exp-failure exp-failures-all chaos-redis-stop chaos-redis-start chaos-redis-flush
 
 up:
 	$(COMPOSE) up -d --wait kafka postgres redis clickhouse
@@ -27,6 +27,17 @@ backfill:
 		--seed $(or $(SEED),42) \
 		--run-id $(or $(RUN_ID),warm) \
 		--url http://ingestion:8000
+
+# Direct Kafka seed for K5 / large parity (bypasses HTTP ingestion).
+# Default is a fast local fill; K5 uses EVENTS=1000000 HOURS=23.
+seed-log:   ## EVENTS=100000 HOURS=1 SEED=42 RUN_ID=k5
+	PYTHONPATH=tools uv run python -m seed_log \
+		--events $(or $(EVENTS),100000) \
+		--hours $(or $(HOURS),1) \
+		--seed $(or $(SEED),42) \
+		--run-id $(or $(RUN_ID),k5) \
+		--bootstrap $(or $(BOOTSTRAP),localhost:29092) \
+		--hmac-key $(or $(HMAC_KEY),secrets/hmac_key)
 
 # Live demo traffic with anomaly scenarios (card burst + bad merchants).
 demo: up

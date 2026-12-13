@@ -105,7 +105,8 @@ With the stack up (`make secret up`) and the dashboard at http://localhost:8081:
 ```bash
 make chaos-redis-stop    # features serve fallback; dashboard → Fallback mode (≤10 s)
 make chaos-redis-start   # restore Redis + online writer/api → normal
-make chaos-redis-flush   # FLUSHALL → store_uninitialized fallback until stage-6 rebuild
+make chaos-redis-flush   # FLUSHALL → store_uninitialized fallback
+make rebuild             # replay transactions.raw → restore fs:meta (ADR-024)
 ```
 
 Measured K3 packs: [`experiments/results/20261127-failures/summary.md`](experiments/results/20261127-failures/summary.md).

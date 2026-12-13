@@ -165,21 +165,15 @@ async def write_store_meta(
     )
 
 
-async def apply_event(
-    redis: Redis,
-    sha: str,
+def apply_call(
     event: TransactionEvent,
     *,
     partition: int,
     offset: int,
     now_ms: int,
-) -> Outcome:
-    """Apply one event.
-
-    ``uninitialized`` — ``fs:meta`` missing; nothing was written (T5.7).
-    ``dup`` — partition watermark already covers the offset.
-    ``dup_event`` — same ``event_id|amount`` already in the card window (ADR-017).
-    """
+    require_meta: bool = True,
+) -> tuple[list[str], list[str]]:
+    """Build KEYS and ARGV for ``apply.lua`` (worker and rebuild share this)."""
     event_time_ms = to_epoch_ms(event.event_time)
     lat = event.lat
     lon = event.lon
@@ -210,8 +204,12 @@ async def apply_event(
         str(to_epoch_ms(event.ingest_time)),
         "1" if has_geo else "0",
         geo,
+        "1" if require_meta else "0",
     ]
-    raw = await _await(redis.evalsha(sha, len(keys), *keys, *args))
+    return keys, args
+
+
+def _decode_outcome(raw: object) -> Outcome:
     result = raw.decode() if isinstance(raw, bytes) else str(raw)
     if result == "applied":
         return "applied"
@@ -223,6 +221,33 @@ async def apply_event(
         return "uninitialized"
     msg = f"unexpected apply result {result!r}"
     raise RuntimeError(msg)
+
+
+async def apply_event(
+    redis: Redis,
+    sha: str,
+    event: TransactionEvent,
+    *,
+    partition: int,
+    offset: int,
+    now_ms: int,
+    require_meta: bool = True,
+) -> Outcome:
+    """Apply one event.
+
+    ``uninitialized`` — ``fs:meta`` missing and ``require_meta`` (T5.7).
+    ``dup`` — partition watermark already covers the offset.
+    ``dup_event`` — same ``event_id|amount`` already in the card window (ADR-017).
+    """
+    keys, args = apply_call(
+        event,
+        partition=partition,
+        offset=offset,
+        now_ms=now_ms,
+        require_meta=require_meta,
+    )
+    raw = await _await(redis.evalsha(sha, len(keys), *keys, *args))
+    return _decode_outcome(raw)
 
 
 def _snapshot(

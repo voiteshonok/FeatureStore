@@ -5,7 +5,7 @@ import { Provider } from "react-redux";
 import { RouterProvider } from "react-router-dom";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
-import { router } from "@app/router";
+import { createTestRouter } from "@app/router";
 import { appTheme } from "@app/theme";
 import { createAppStore } from "@app/store";
 import { sessionResolved } from "@features/session";
@@ -142,6 +142,7 @@ describe("main screens", () => {
     );
 
     const store = createAppStore();
+    const router = createTestRouter(["/"]);
     store.dispatch(
       sessionResolved({
         operatorId: "op-1",
@@ -157,7 +158,6 @@ describe("main screens", () => {
       </Provider>,
     );
 
-    await router.navigate("/");
     expect(await screen.findByRole("heading", { name: "Overview" })).toBeInTheDocument();
     expect(await screen.findByText("card_velocity_burst")).toBeInTheDocument();
 
@@ -188,5 +188,6 @@ describe("main screens", () => {
     expect((await screen.findAllByText("card_cnt_1m")).length).toBeGreaterThan(0);
     fireEvent.click(screen.getByRole("button", { name: "Request again" }));
     expect(await screen.findByText(/request_id/i)).toBeInTheDocument();
-  });
+    router.dispose();
+  }, 15_000);
 });

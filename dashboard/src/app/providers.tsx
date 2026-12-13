@@ -6,7 +6,7 @@ import { Provider, useDispatch } from "react-redux";
 import { RouterProvider } from "react-router-dom";
 
 import { ErrorBoundary } from "@app/ErrorBoundary";
-import { router } from "@app/router";
+import { createAppRouter } from "@app/router";
 import { createAppStore, type AppDispatch } from "@app/store";
 import { appTheme } from "@app/theme";
 import { SessionBootstrap, sessionAnonymous } from "@features/session";
@@ -21,6 +21,7 @@ import "@app/contrast.css";
 import "@features/session/api/authApi";
 
 const store = createAppStore();
+const router = createAppRouter();
 
 if (import.meta.env.DEV) {
   const win = window as unknown as {

@@ -1,5 +1,10 @@
 import { lazy, Suspense, type ReactNode } from "react";
-import { createBrowserRouter, Navigate } from "react-router-dom";
+import {
+  createBrowserRouter,
+  createMemoryRouter,
+  Navigate,
+  type RouteObject,
+} from "react-router-dom";
 
 import { AppLayout } from "@app/layout/AppLayout";
 import { RequireAuth, RequireGuest } from "@features/session";
@@ -21,7 +26,7 @@ function protectedPage(element: ReactNode) {
   return <RequireAuth>{withSuspense(element)}</RequireAuth>;
 }
 
-export const router = createBrowserRouter([
+export const appRoutes: RouteObject[] = [
   {
     path: "/",
     element: <AppLayout />,
@@ -39,4 +44,13 @@ export const router = createBrowserRouter([
       { path: "*", element: <Navigate to="/404" replace /> },
     ],
   },
-]);
+];
+
+export function createAppRouter() {
+  return createBrowserRouter(appRoutes);
+}
+
+/** Fresh in-memory router for unit tests (no shared browser history). */
+export function createTestRouter(initialEntries: string[] = ["/"]) {
+  return createMemoryRouter(appRoutes, { initialEntries });
+}

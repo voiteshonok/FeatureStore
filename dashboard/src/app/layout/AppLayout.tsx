@@ -39,7 +39,7 @@ export function AppLayout() {
     } catch {
       // Cookie may already be gone.
     }
-    navigate("/login", { replace: true });
+    await navigate("/login", { replace: true });
   };
 
   return (

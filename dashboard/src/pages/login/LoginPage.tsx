@@ -39,7 +39,7 @@ export default function LoginPage() {
     const parsed = schema.parse(values);
     try {
       await login(parsed).unwrap();
-      navigate(safeNextPath(params.get("next")), { replace: true });
+      await navigate(safeNextPath(params.get("next")), { replace: true });
     } catch (err) {
       const failure = err as ApiFailure;
       if (failure.type === "rate_limited" || failure.status === 429) {

@@ -4,7 +4,7 @@ PROFILES := --profile baseline --profile sim --profile tools
 KAFKA_BOOTSTRAP := localhost:9092
 KAFKA_TOPICS := /opt/kafka/bin/kafka-topics.sh
 
-.PHONY: up down logs ps topics secret lint typecheck test test-int test-e2e clean openapi docs-lint docs-build docs-mock pan-scan audit obs-up baseline-up backfill seed-log rebuild demo exp-k1k2 exp-k1k2-short exp-ladder exp-failure exp-failures-all chaos-redis-stop chaos-redis-start chaos-redis-flush
+.PHONY: up down logs ps topics secret lint typecheck test test-int test-e2e clean openapi docs-lint docs-build docs-mock pan-scan audit obs-up baseline-up backfill seed-log rebuild demo exp-k1k2 exp-k1k2-short exp-ladder exp-failure exp-failures-all exp-parity chaos-redis-stop chaos-redis-start chaos-redis-flush
 
 up:
 	$(COMPOSE) up -d --wait kafka postgres redis clickhouse
@@ -95,6 +95,16 @@ exp-failures-all:
 		--baseline $(or $(BASELINE_S),10) \
 		--recovery $(or $(RECOVERY_S),10) \
 		--seed $(or $(SEED),42)
+
+# Online/offline stream-feature parity (K4 / ADR-005). Simulator must be stopped.
+exp-parity:  ## SEED=42 CARDS=8000 MERCHANTS=2000 LABEL= THRESHOLD=0.999
+	set -a && . infra/.env && set +a && \
+	PYTHONPATH=experiments uv run python -m parity.run \
+		--seed $(or $(SEED),42) \
+		--cards $(or $(CARDS),8000) \
+		--merchants $(or $(MERCHANTS),2000) \
+		--threshold $(or $(THRESHOLD),0.999) \
+		$(if $(LABEL),--label $(LABEL),)
 
 down:
 	$(COMPOSE) $(PROFILES) down

@@ -46,6 +46,7 @@ testpaths = [
     "experiments/load/tests",
     "experiments/k1_k2/tests",
     "experiments/failures/tests",
+    "experiments/parity/tests",
     "tools/pan_scan/tests",
     "tools/seed_log/tests",
     "tests/docs",
@@ -88,6 +89,7 @@ src = [
     "experiments/load",
     "experiments/k1_k2",
     "experiments/failures",
+    "experiments/parity",
     "tools",
 ]
 
@@ -100,6 +102,7 @@ select = ["E", "F", "I", "B", "UP", "S", "ASYNC"]
 "experiments/k1_k2/run.py" = ["S603", "S607"]
 "experiments/k1_k2/ladder.py" = ["S603", "S607"]
 "experiments/failures/*.py" = ["S603", "S607"]
+"experiments/parity/run.py" = ["S603", "S607"]
 "tools/seed_log/seed.py" = ["S603", "S607"]
 
 [tool.mypy]

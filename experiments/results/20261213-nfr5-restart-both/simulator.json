@@ -1,0 +1,19 @@
+{
+  "accepted": 8957,
+  "achieved_tps": 50.24536194526769,
+  "anomalies": {
+    "bad_merchant": 0,
+    "burst": 0,
+    "travel": 0
+  },
+  "duplicates": 88,
+  "elapsed_s": 180.01661546099967,
+  "failed": 0,
+  "generated": 9045,
+  "http_422": 0,
+  "http_503": 0,
+  "latency_p50_ms": 26.368676000856794,
+  "latency_p95_ms": 8070.187519000683,
+  "retries": 0,
+  "sent": 9045
+}

@@ -17,6 +17,21 @@ SKIP_SEED=1 make exp-rebuild RUNS=1
 Stand pack: [`results/20261213-k5-rebuild/`](results/20261213-k5-rebuild/) (K5 ≈ rebuild
 `duration_s` on ~1M Kafka events; post-parity 100%).
 
+## Writer restart / NFR-5 (`make exp-restart`)
+
+See [`restart/README.md`](restart/README.md). Under simulator load, `kill -9`
+online and/or offline writers, then prove lost=0 / duped=0 via full Redis and
+ClickHouse counts plus parity 100%.
+
+```bash
+make exp-restart TARGET=both
+# laptop-friendly load (acceptance pack):
+make exp-restart TARGET=both TPS=50 DURATION=180
+```
+
+Stand pack: [`results/20261213-nfr5-restart-both/`](results/20261213-nfr5-restart-both/)
+(NFR-5 PASS: lost=0, duped=0, parity K4=1.0 under `kill -9` of both writers).
+
 ## Failure experiments / K3 (`make exp-failure`)
 
 See [`failures/README.md`](failures/README.md). Default load **L = 50 RPS**

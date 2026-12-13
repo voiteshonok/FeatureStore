@@ -4,7 +4,7 @@ PROFILES := --profile baseline --profile sim --profile tools
 KAFKA_BOOTSTRAP := localhost:9092
 KAFKA_TOPICS := /opt/kafka/bin/kafka-topics.sh
 
-.PHONY: up down logs ps topics secret lint typecheck test test-int test-e2e clean openapi docs-lint docs-build docs-mock pan-scan audit obs-up baseline-up backfill seed-log rebuild demo exp-k1k2 exp-k1k2-short exp-ladder exp-failure exp-failures-all exp-parity exp-rebuild chaos-redis-stop chaos-redis-start chaos-redis-flush
+.PHONY: up down logs ps topics secret lint typecheck test test-int test-e2e clean openapi docs-lint docs-build docs-mock pan-scan audit obs-up baseline-up backfill seed-log rebuild demo exp-k1k2 exp-k1k2-short exp-ladder exp-failure exp-failures-all exp-parity exp-rebuild exp-restart chaos-redis-stop chaos-redis-start chaos-redis-flush
 
 up:
 	$(COMPOSE) up -d --wait kafka postgres redis clickhouse
@@ -119,6 +119,21 @@ exp-rebuild:  ## RUNS=3 EVENTS=1000000 SEED=42 SKIP_SEED= PARITY_TIMEOUT_S=3600
 		--parity-timeout-s $(or $(PARITY_TIMEOUT_S),3600) \
 		$(if $(filter 1,$(SKIP_SEED)),--skip-seed,) \
 		$(if $(BOTTLENECK_NOTE),--bottleneck-note "$(BOTTLENECK_NOTE)",)
+
+# NFR-5: kill -9 writers under simulator load; full counts + parity 100%.
+exp-restart:  ## TARGET=online|offline|both TPS=200 DURATION=300 KILLS=3 INTERVAL=60 SEED=42
+	@test -n "$(TARGET)" || (echo "set TARGET=online|offline|both" >&2; exit 1)
+	set -a && . infra/.env && set +a && \
+	PYTHONPATH=experiments uv run python -m restart.run \
+		--target $(TARGET) \
+		--tps $(or $(TPS),200) \
+		--duration $(or $(DURATION),300) \
+		--kills $(or $(KILLS),3) \
+		--interval $(or $(INTERVAL),60) \
+		--seed $(or $(SEED),42) \
+		--cards $(or $(CARDS),2000) \
+		--merchants $(or $(MERCHANTS),500) \
+		$(if $(filter 1,$(SKIP_SETUP)),--skip-setup,)
 
 down:
 	$(COMPOSE) $(PROFILES) down

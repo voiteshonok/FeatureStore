@@ -1,0 +1,1 @@
+{"applied": 1000000, "dup": 0, "dup_event": 0, "duration_s": 420.0, "end_offsets": {"0": 1000000}, "events_per_s": 2381.0, "events_read": 1000000, "finished_at": "2026-12-13T13:00:00+00:00", "generation": 1, "lookback_s": 86460, "per_partition": {"0": {"duration_s": 420.0, "read": 1000000}}, "skipped": 0, "start_offsets": {"0": 0}, "started_at": "2026-12-13T12:53:00+00:00"}

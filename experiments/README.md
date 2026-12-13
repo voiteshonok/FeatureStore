@@ -1,7 +1,21 @@
 # Experiments
 
-Measurement packs for diploma criteria K1/K2, Redis memory (R4), and K3
-failure experiments (T5.10).
+Measurement packs for diploma criteria K1/K2, Redis memory (R4), K3
+failure experiments (T5.10), online/offline parity (K4), and rebuild (K5).
+
+## Rebuild / K5 (`make exp-rebuild`)
+
+See [`rebuild/README.md`](rebuild/README.md). Seeds ~1M events into
+`transactions.raw`, checks pre-parity, then `FLUSHALL` → `make rebuild` →
+post-parity at 100% (US-4.3). K5 is rebuild `duration_s` (goal ≤ 300 s median).
+
+```bash
+make exp-rebuild
+SKIP_SEED=1 make exp-rebuild RUNS=1
+```
+
+Stand pack: [`results/20261213-k5-rebuild/`](results/20261213-k5-rebuild/) (K5 ≈ rebuild
+`duration_s` on ~1M Kafka events; post-parity 100%).
 
 ## Failure experiments / K3 (`make exp-failure`)
 

@@ -4,7 +4,7 @@ PROFILES := --profile baseline --profile sim --profile tools
 KAFKA_BOOTSTRAP := localhost:9092
 KAFKA_TOPICS := /opt/kafka/bin/kafka-topics.sh
 
-.PHONY: up down logs ps topics secret lint typecheck test test-int test-e2e clean openapi docs-lint docs-build docs-mock pan-scan audit obs-up baseline-up backfill seed-log rebuild demo exp-k1k2 exp-k1k2-short exp-ladder exp-failure exp-failures-all exp-parity chaos-redis-stop chaos-redis-start chaos-redis-flush
+.PHONY: up down logs ps topics secret lint typecheck test test-int test-e2e clean openapi docs-lint docs-build docs-mock pan-scan audit obs-up baseline-up backfill seed-log rebuild demo exp-k1k2 exp-k1k2-short exp-ladder exp-failure exp-failures-all exp-parity exp-rebuild chaos-redis-stop chaos-redis-start chaos-redis-flush
 
 up:
 	$(COMPOSE) up -d --wait kafka postgres redis clickhouse
@@ -105,6 +105,20 @@ exp-parity:  ## SEED=42 CARDS=8000 MERCHANTS=2000 LABEL= THRESHOLD=0.999
 		--merchants $(or $(MERCHANTS),2000) \
 		--threshold $(or $(THRESHOLD),0.999) \
 		$(if $(LABEL),--label $(LABEL),)
+
+# K5 rebuild → post-parity (US-4.3). Default seed 1M / 23h; SKIP_SEED=1 reuses stand.
+exp-rebuild:  ## RUNS=3 EVENTS=1000000 SEED=42 SKIP_SEED= PARITY_TIMEOUT_S=3600
+	set -a && . infra/.env && set +a && \
+	PYTHONPATH=experiments uv run python -m rebuild.run \
+		--runs $(or $(RUNS),3) \
+		--events $(or $(EVENTS),1000000) \
+		--seed $(or $(SEED),42) \
+		--hours $(or $(HOURS),23) \
+		--cards $(or $(CARDS),8000) \
+		--merchants $(or $(MERCHANTS),2000) \
+		--parity-timeout-s $(or $(PARITY_TIMEOUT_S),3600) \
+		$(if $(filter 1,$(SKIP_SEED)),--skip-seed,) \
+		$(if $(BOTTLENECK_NOTE),--bottleneck-note "$(BOTTLENECK_NOTE)",)
 
 down:
 	$(COMPOSE) $(PROFILES) down

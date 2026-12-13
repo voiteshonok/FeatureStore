@@ -1,0 +1,2 @@
+events_read=500000 events_per_s=4000.0
+{"applied": 999000, "dup": 1000, "dup_event": 0, "duration_s": 200.0, "end_offsets": {"0": 250000}, "events_per_s": 4995.0, "events_read": 1000000, "finished_at": "2026-12-13T12:20:00+00:00", "generation": 2, "lookback_s": 86460, "per_partition": {"0": {"duration_s": 200.0, "read": 1000000}}, "skipped": 0, "start_offsets": {"0": 0}, "started_at": "2026-12-13T12:16:40+00:00"}

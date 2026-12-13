@@ -58,7 +58,7 @@ service.
 | 4 | Deployment diagram | ✅ | docs/architecture.md §Deployment |
 | 5 | Decomposition rationale | ✅ | This ADR + docs/architecture.md |
 | 6 | ≥3 business services, each its own domain | ✅ | services/ingestion, services/features (worker+api), services/detection; gateway as edge |
-| 7 | Loose coupling; services work independently | ✅ | Kafka backbone; no sync calls between business services; windows rebuild from replay |
+| 7 | Loose coupling; services work independently | ✅ | Kafka backbone; no sync calls between business services; windows rebuild from replay ([ADR-024](../adr/024-online-store-rebuild.md), K5 pack [`experiments/results/20261213-k5-rebuild/`](../../experiments/results/20261213-k5-rebuild/)) |
 | 8 | No shared database (or justified) | ✅ | Schema-per-service + per-service credentials (infra/postgres, docs/db/data-dictionary.md) |
 | 9 | Sync: REST with versioned contracts | ✅ | `/v1/` on every API; gateway proxies only |
 | 10 | Timeouts and retry policies on all sync calls | ✅ | services/gateway proxy: connect/read timeouts, bounded retries for idempotent GET, one connect retry for `POST /v1/features` |

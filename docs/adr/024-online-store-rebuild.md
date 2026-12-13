@@ -100,5 +100,5 @@ measures replay, not accept path; ingestion tops out around 130 events/s, so
   self-start after Redis loss (T5.7).
 - K5 scales with the number of events in the last 24 h, not with total log
   length.
-- Implementation of `features.rebuild`, the compose service, and `make rebuild`
-  follows in stage 6 (T6.3); this ADR fixes the contract.
+- Implemented as `features.rebuild`, compose service `features-rebuild`, and
+  `make rebuild` (T6.3); this ADR remains the contract.

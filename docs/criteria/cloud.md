@@ -175,7 +175,7 @@ with `--wait` on healthchecks → set operator passwords → check DNS and
 | Automatic restart | `restart: unless-stopped` on every long-running container; Docker starts on boot, so the stack comes back after an instance reboot |
 | Health-gated start | `depends_on: service_healthy`; `deploy.sh` waits for every healthcheck and fails loudly with the log tail |
 | Backups | Daily `pg_dump` to S3, `Persistent=true` timer (runs after downtime), `restore.sh latest` |
-| Data that is not backed up | Kafka, Redis, ClickHouse: rebuilt from the replayable Kafka log by design (stage 6); production retention 3 days for `transactions.raw` |
+| Data that is not backed up | Kafka, Redis, ClickHouse: rebuilt from the replayable Kafka log by design (`make rebuild`, [ADR-024](../adr/024-online-store-rebuild.md)); production retention 3 days for `transactions.raw` |
 | Fault-tolerance tests | Component failure experiments (K3) run on the same Compose stack; see [ADR-023](../adr/023-fallback-serving.md) and the stage 5 results |
 
 ## Problems found during deployment

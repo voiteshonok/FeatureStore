@@ -170,7 +170,23 @@ flowchart TB
 | --- | --- |
 | Kafka down | ingestion: `503 + Retry-After` to clients, no data loss accepted silently (ADR-006); consumers resume from committed offsets |
 | Redis down | features-api `/ready` 200 `mode=fallback` and serves ClickHouse snapshots (ADR-023, `T_redis=50ms`); gateway `/ready` stays 200; system stream `mode=fallback`. Worker pauses without committing offsets (ADR-002/003). Measured K3 ≈ 99.5% at 50 RPS on Redis stop ([`experiments/results/20261127-failures/summary.md`](../experiments/results/20261127-failures/summary.md)); demo: `make chaos-redis-stop` |
+| Redis data loss (FLUSHALL) | `fs:meta` gone → features-api serves fallback with `store_uninitialized` (ADR-023). Restore the online store with `make rebuild` (ADR-024): stop the worker, replay `transactions.raw` lookback into Redis, rewrite `fs:meta`, start the worker. Measured K5 pack: [`experiments/results/20261213-k5-rebuild/`](../experiments/results/20261213-k5-rebuild/). Demo: `make chaos-redis-flush` then `make rebuild` |
 | ClickHouse down | offline-writer keeps one batch in memory, retries insert with backoff, does not commit offsets; lag accumulates in Kafka. Online Redis path is unaffected (ADR-001, ADR-018). Evidence: `services/features/tests/test_offline_recovery.py`, `tests/e2e/test_stage4_offline.py` |
 | Postgres down | features-api stays ready (`mode=normal` when Redis is up; `postgres` is informational). Gateway `/ready` stays 200. Ingestion `/ready` is 503; operator login and detection paths that need Postgres degrade; detection buffers via consumer lag |
 | features down | gateway returns degraded response after timeout; detection lags, catches up from topic |
 | duplicate/replayed events | idempotency store at ingestion; idempotent handlers downstream (ADR-003) |
+
+### Online store rebuild
+
+After Redis FLUSHALL (or an empty volume), the online writer refuses to bootstrap
+when Kafka offsets already exist without `fs:meta`. Operators restore the store
+with:
+
+```bash
+make chaos-redis-flush   # optional: empty Redis to demonstrate store_uninitialized
+make rebuild             # replay Kafka lookback → rewrite fs:meta (ADR-024)
+```
+
+Contract: [ADR-024](adr/024-online-store-rebuild.md). Fallback while meta is
+missing: [ADR-023](adr/023-fallback-serving.md). K5 measurement pack:
+[`experiments/results/20261213-k5-rebuild/`](../experiments/results/20261213-k5-rebuild/).

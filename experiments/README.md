@@ -1,7 +1,30 @@
 # Experiments
 
 Measurement packs for diploma criteria K1/K2, Redis memory (R4), K3
-failure experiments (T5.10), online/offline parity (K4), and rebuild (K5).
+failure experiments (T5.10), online/offline parity (K4), rebuild (K5), and
+writer restart (NFR-5).
+
+| Experiment | Measures | Make |
+| --- | --- | --- |
+| [`k1_k2`](k1_k2/) | K1/K2 feature-read latency under write load | `make exp-k1k2` |
+| ladder ([`k1_k2/ladder.py`](k1_k2/ladder.py)) | Read-path knee (RPS ladder) | `make exp-ladder` |
+| [`failures`](failures/) | K3 availability under component faults | `make exp-failure` |
+| [`parity`](parity/) | K4 online vs ClickHouse FINAL stream features | `make exp-parity` |
+| [`rebuild`](rebuild/) | K5 rebuild time + US-4.3 post-parity | `make exp-rebuild` |
+| [`restart`](restart/) | NFR-5 kill -9 writers under load | `make exp-restart` |
+
+## Online/offline parity / K4 (`make exp-parity`)
+
+See [`parity/README.md`](parity/README.md). Frozen-slice compare of Redis stream
+features to ClickHouse `events FINAL` at one T (ADR-005).
+
+```bash
+make exp-parity
+make exp-parity CARDS=1000 MERCHANTS=500 LABEL=smoke
+```
+
+Stand pack: [`results/20261213-parity-stand/`](results/20261213-parity-stand/)
+(VALID, K4=1.0).
 
 ## Rebuild / K5 (`make exp-rebuild`)
 
@@ -14,8 +37,9 @@ make exp-rebuild
 SKIP_SEED=1 make exp-rebuild RUNS=1
 ```
 
-Stand pack: [`results/20261213-k5-rebuild/`](results/20261213-k5-rebuild/) (K5 ≈ rebuild
-`duration_s` on ~1M Kafka events; post-parity 100%).
+Stand pack: [`results/20261213-k5-rebuild/`](results/20261213-k5-rebuild/)
+(VALID; ~1M events, post-parity 100%; laptop median `duration_s` ≈ 372 s with
+bottleneck note in `report.md`).
 
 ## Writer restart / NFR-5 (`make exp-restart`)
 

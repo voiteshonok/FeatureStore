@@ -88,6 +88,8 @@ startup upsert keeps them consistent and versions accumulate as history.
 | Item | Status | Evidence |
 | --- | --- | --- |
 | Different DBMS types in one project, justified | ✅ | PostgreSQL (OLTP) + Redis (online store, ADR-002) + ClickHouse (offline, ADR-004) |
+| Online/offline stream-feature parity (K4) | ✅ | Redis vs `featurestore.events FINAL` at one frozen T ([ADR-005](../adr/005-parity-semantics.md)); pack [`experiments/results/20261213-parity-stand/`](../../experiments/results/20261213-parity-stand/) (VALID, K4=1.0) |
+| Online store rebuild from Kafka (K5) | ✅ | `make rebuild` lookback replay ([ADR-024](../adr/024-online-store-rebuild.md)); pack [`experiments/results/20261213-k5-rebuild/`](../../experiments/results/20261213-k5-rebuild/) (VALID; laptop median `duration_s` ≈ 372 s vs 300 s goal, bottleneck noted in report) |
 | Indexes implemented and justified | ✅ | Partial unique "one open per subject" ×2, history index; rationale in data-dictionary.md |
 | Triggers / functions with business logic | ✅ | SECURITY DEFINER audit trigger; idempotency cleanup function |
 | Views | ✅ | detection.open_alerts_v, ops.operators_masked |
@@ -102,3 +104,4 @@ startup upsert keeps them consistent and versions accumulate as history.
 | Init scripts instead of a migration tool | None pre-release; history = Git | Numbered `NN-*.sql` (or Alembic) at first post-release change |
 | Alert actor columns are text, not FKs to operators | Actors are gateway session ids (ADR-020), not mandatory FKs in MVP | FK once operators are stable across environments |
 | Registry briefly trails the code catalog at deploy | Read model only | Startup upsert is idempotent; stores stay authoritative |
+| K5 median on the laptop stand exceeded 300 s | Rebuild still correct (post-parity 100%); sequential pipeline ~2.7–3.5k evt/s | Documented in [`20261213-k5-rebuild/report.md`](../../experiments/results/20261213-k5-rebuild/report.md); partition-parallel rebuild is a follow-up if needed |

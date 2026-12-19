@@ -1,0 +1,21 @@
+# Commandstats
+cmdstat_pexpireat:calls=1760,usec=13893,usec_per_call=7.89,rejected_calls=0,failed_calls=0
+cmdstat_hget:calls=171002,usec=183207,usec_per_call=1.07,rejected_calls=4,failed_calls=0
+cmdstat_script|load:calls=4,usec=749,usec_per_call=187.25,rejected_calls=0,failed_calls=0
+cmdstat_hpexpireat:calls=1760,usec=29891,usec_per_call=16.98,rejected_calls=0,failed_calls=0
+cmdstat_zadd:calls=880,usec=21184,usec_per_call=24.07,rejected_calls=0,failed_calls=0
+cmdstat_client|setinfo:calls=156,usec=347,usec_per_call=2.22,rejected_calls=0,failed_calls=0
+cmdstat_exists:calls=2541,usec=12810,usec_per_call=5.04,rejected_calls=1,failed_calls=0
+cmdstat_get:calls=138,usec=722,usec_per_call=5.23,rejected_calls=1,failed_calls=0
+cmdstat_set:calls=880,usec=5707,usec_per_call=6.49,rejected_calls=0,failed_calls=0
+cmdstat_evalsha:calls=3090,usec=1314652,usec_per_call=425.45,rejected_calls=1,failed_calls=2
+cmdstat_ping:calls=416,usec=859,usec_per_call=2.06,rejected_calls=0,failed_calls=0
+cmdstat_info:calls=6,usec=245,usec_per_call=40.83,rejected_calls=0,failed_calls=0
+cmdstat_zremrangebyscore:calls=880,usec=5255,usec_per_call=5.97,rejected_calls=0,failed_calls=0
+cmdstat_hset:calls=2066,usec=12893,usec_per_call=6.24,rejected_calls=0,failed_calls=0
+cmdstat_auth:calls=88,usec=873,usec_per_call=9.92,rejected_calls=0,failed_calls=0
+cmdstat_pttl:calls=1760,usec=2668,usec_per_call=1.52,rejected_calls=0,failed_calls=0
+cmdstat_hello:calls=92,usec=2550,usec_per_call=27.72,rejected_calls=0,failed_calls=0
+cmdstat_hincrby:calls=5280,usec=29399,usec_per_call=5.57,rejected_calls=0,failed_calls=0
+cmdstat_config|get:calls=2,usec=26,usec_per_call=13.00,rejected_calls=0,failed_calls=0
+cmdstat_zrangebyscore:calls=1015,usec=24546,usec_per_call=24.18,rejected_calls=1,failed_calls=0

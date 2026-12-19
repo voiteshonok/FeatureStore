@@ -10,7 +10,7 @@ dependencies = [
     "psycopg[binary,pool]>=3.3.8",
     "redis>=8.1.0",
     "schemas",
-    "uvicorn>=0.32",
+    "uvicorn[standard]>=0.32",
 ]
 
 [build-system]

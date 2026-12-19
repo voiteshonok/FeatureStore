@@ -757,13 +757,21 @@ def main() -> None:
     workers = int(os.environ.get("FEATURES_API_WORKERS", "1"))
     # Import string is required when workers > 1 (each worker loads the app).
     if workers <= 1:
-        uvicorn.run(app, host="0.0.0.0", port=_PORT)  # noqa: S104
+        uvicorn.run(
+            app,
+            host="0.0.0.0",  # noqa: S104
+            port=_PORT,
+            loop="uvloop",
+            http="httptools",
+        )
         return
     uvicorn.run(
         "features.api:app",
         host="0.0.0.0",  # noqa: S104
         port=_PORT,
         workers=workers,
+        loop="uvloop",
+        http="httptools",
     )
 
 

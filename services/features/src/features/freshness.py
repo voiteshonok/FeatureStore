@@ -1,21 +1,28 @@
 """ADR-013 freshness for one card and merchant at a caller-supplied now."""
 
-import asyncio
 from datetime import UTC, datetime
+from typing import Any
 
 from redis.asyncio import Redis
 
 from features.geo import velocity_kmh
 from features.windows import (
+    MERCHANT_BUCKETS,
+    MERCHANT_READ_LUA,
     _await,
-    card_stream_features,
+    _parse_merchant_sum,
+    card_features_from_range,
+    card_key,
     geo_key,
-    merchant_stream_features,
+    merchant_features_from_sum,
+    merchant_features_key,
     meta_key,
+    minute_bucket,
     parse_geo,
     stream_specs,
     to_epoch_ms,
     watermark_key,
+    window_ms,
 )
 from schemas import CATALOG, FeatureRequest, FeatureSpec, FeatureStatus, FeatureValue, partition_for
 
@@ -54,21 +61,24 @@ def _measured(
     )
 
 
-async def _watermarks(redis: Redis, n_partitions: int) -> list[int | None]:
-    pipe = redis.pipeline(transaction=False)
-    pipe.exists(meta_key())
-    for partition in range(n_partitions):
-        pipe.hget(watermark_key(partition), "as_of_ms")
-    rows = await _await(pipe.execute())
+def _as_int(value: object) -> int:
+    if isinstance(value, bool) or not isinstance(value, int | str | bytes):
+        msg = "watermark field was not an integer"
+        raise TypeError(msg)
+    return int(value)
+
+
+def _parse_watermarks(rows: list[object], n_partitions: int) -> list[int | None]:
     expected = n_partitions + 1
-    if not isinstance(rows, list) or len(rows) != expected:
+    if len(rows) < expected:
         msg = "watermark read returned an unexpected shape"
         raise TypeError(msg)
-    if int(rows[0] or 0) == 0:
+    marker = rows[0]
+    if marker is None or _as_int(marker) == 0:
         raise StoreUninitialized
     parsed: list[int | None] = []
-    for row in rows[1:]:
-        parsed.append(None if row is None else int(row))
+    for row in rows[1:expected]:
+        parsed.append(None if row is None else _as_int(row))
     return parsed
 
 
@@ -127,23 +137,59 @@ def _geo_from_raw(
     return FeatureValue(value=speed, status=FeatureStatus.fresh)
 
 
-async def _geo_raw(redis: Redis, request: FeatureRequest) -> object:
-    if request.lat is None or request.lon is None or request.card_token is None:
-        return None
-    return await _await(redis.get(geo_key(request.card_token)))
+def _queue_reads(
+    pipe: Any,
+    request: FeatureRequest,
+    *,
+    now_ms: int,
+    n_partitions: int,
+) -> None:
+    pipe.exists(meta_key())
+    for partition in range(n_partitions):
+        pipe.hget(watermark_key(partition), "as_of_ms")
+    card_token = request.card_token
+    if card_token is not None:
+        specs = stream_specs("card")
+        widest = max(window_ms(spec) for spec in specs)
+        pipe.zrangebyscore(
+            card_key(card_token),
+            f"({now_ms - widest}",
+            now_ms,
+            withscores=True,
+        )
+        if request.lat is not None and request.lon is not None:
+            pipe.get(geo_key(card_token))
+    if request.merchant_id is not None:
+        current = minute_bucket(now_ms)
+        first = current - MERCHANT_BUCKETS + 1
+        pipe.eval(
+            MERCHANT_READ_LUA,
+            1,
+            merchant_features_key(request.merchant_id),
+            str(first),
+            str(current),
+        )
 
 
-async def _card_side(
+async def _read_pipeline(
     redis: Redis,
     request: FeatureRequest,
-    card_token: str,
+    *,
     now_ms: int,
-) -> tuple[dict[str, int | float], object]:
-    values, raw = await asyncio.gather(
-        card_stream_features(redis, card_token, now_ms),
-        _geo_raw(redis, request),
+    n_partitions: int,
+) -> list[object]:
+    pipe = redis.pipeline(transaction=False)
+    _queue_reads(
+        pipe,
+        request,
+        now_ms=now_ms,
+        n_partitions=n_partitions,
     )
-    return values, raw
+    rows = await _await(pipe.execute())
+    if not isinstance(rows, list):
+        msg = "feature read pipeline returned an unexpected shape"
+        raise TypeError(msg)
+    return rows
 
 
 async def serve(
@@ -156,47 +202,43 @@ async def serve(
     """Catalog features for the requested card and/or merchant at ``now``.
 
     Only the sides present on the request are read and returned. Watermarks
-    and any requested card window, merchant window and geo are fetched
-    concurrently (one Lua EVAL for the merchant sum).
+    and any requested card window, merchant window and geo share one Redis
+    pipeline (one Lua EVAL for the merchant sum).
 
     ``request.ts`` is not the window clock. Geo-velocity uses it only as the
     time of the request coordinates.
     """
     now_ms = to_epoch_ms(now)
-    card_token = request.card_token
-    merchant_id = request.merchant_id
-
-    async def read_card() -> tuple[dict[str, int | float], object] | None:
-        if card_token is None:
-            return None
-        return await _card_side(redis, request, card_token, now_ms)
-
-    async def read_merchant() -> dict[str, int | float] | None:
-        if merchant_id is None:
-            return None
-        return await merchant_stream_features(redis, merchant_id, now_ms)
-
-    watermarks, card_read, merchant_values = await asyncio.gather(
-        _watermarks(redis, n_partitions),
-        read_card(),
-        read_merchant(),
+    rows = await _read_pipeline(
+        redis,
+        request,
+        now_ms=now_ms,
+        n_partitions=n_partitions,
     )
+    watermarks = _parse_watermarks(rows, n_partitions)
     card: dict[str, FeatureValue] | None = None
     geo: FeatureValue | None = None
-    if card_read is not None and card_token is not None:
-        card_values, geo_raw = card_read
-        partition = partition_for(card_token, n_partitions)
+    index = n_partitions + 1
+    if request.card_token is not None:
+        card_values = card_features_from_range(rows[index], now_ms)
+        index += 1
+        partition = partition_for(request.card_token, n_partitions)
         card = _card_from_values(
             card_values,
             as_of_ms=watermarks[partition],
             now_ms=now_ms,
         )
+        geo_raw: object = None
+        if request.lat is not None and request.lon is not None:
+            geo_raw = rows[index]
+            index += 1
         geo_spec = next(spec for spec in CATALOG if spec.agg == "geo_velocity")
         geo = _geo_from_raw(geo_raw, request, geo_spec)
     merchant: dict[str, FeatureValue] | None = None
-    if merchant_values is not None:
+    if request.merchant_id is not None:
+        total_count, total_declined = _parse_merchant_sum(rows[index])
         merchant = _merchant_from_values(
-            merchant_values,
+            merchant_features_from_sum(total_count, total_declined),
             watermarks=watermarks,
             now_ms=now_ms,
         )

@@ -1,0 +1,63 @@
+{
+  "knee": null,
+  "steps": [
+    {
+      "duration": "2m",
+      "ended_unix": 1797694023.2490325,
+      "error_classes": {
+        "2xx_check_fail": 0,
+        "429": 0,
+        "4xx": 0,
+        "503": 0,
+        "other": 0,
+        "timeout": 0
+      },
+      "error_rate": 0.0,
+      "k6_exit_code": 0,
+      "p50_ms": 5.34389,
+      "p99_ms": 8.883877,
+      "rate": 100,
+      "samples": {
+        "features_api_cpu_pct_avg": 57.00428571428572,
+        "features_api_cpu_pct_max": 113.03,
+        "features_consumer_lag_max": 0.0,
+        "hmget_calls_per_sec": null,
+        "n_samples": 14,
+        "redis_cpu_pct_avg": 9.662857142857144,
+        "redis_cpu_pct_max": 14.88,
+        "redis_ops_per_sec_avg": 17407.428571428572,
+        "redis_ops_per_sec_max": 17486
+      },
+      "started_unix": 1797693902.7902079
+    },
+    {
+      "duration": "2m",
+      "ended_unix": 1797694143.6850083,
+      "error_classes": {
+        "2xx_check_fail": 0,
+        "429": 0,
+        "4xx": 0,
+        "503": 0,
+        "other": 0,
+        "timeout": 0
+      },
+      "error_rate": 0.0,
+      "k6_exit_code": 0,
+      "p50_ms": 5.1644465,
+      "p99_ms": 13.819670969999992,
+      "rate": 200,
+      "samples": {
+        "features_api_cpu_pct_avg": 96.71857142857142,
+        "features_api_cpu_pct_max": 149.17,
+        "features_consumer_lag_max": 0.0,
+        "hmget_calls_per_sec": null,
+        "n_samples": 14,
+        "redis_cpu_pct_avg": 16.96857142857143,
+        "redis_cpu_pct_max": 25.06,
+        "redis_ops_per_sec_avg": 33976.857142857145,
+        "redis_ops_per_sec_max": 34901
+      },
+      "started_unix": 1797694023.2517242
+    }
+  ]
+}

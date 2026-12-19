@@ -83,13 +83,61 @@ Direct `:8001` only, **no backfill / simulator**, steps **20 / 50 / 100 / 200 RP
 2 min**. Samples Redis `instantaneous_ops_per_sec`, `cmdstat_hmget`, docker CPU,
 and consumer lag every ~5 s. Writes `experiments/results/<UTC-date>-ladder/` with
 `ladder.md` (marks the knee). Use this before blaming gateway 429 or changing
-ADR-002 merchant buckets.
+ADR-002 merchant buckets. `LABEL=<name>` writes
+`experiments/results/<UTC-date>-ladder-<name>/`. `RATES` and `DURATION` override
+the default steps.
 
 ```bash
 make exp-ladder
 # or reuse a running stand:
 SKIP_SETUP=1 make exp-ladder
+SKIP_SETUP=1 LABEL=baseline RATES=100,200 make exp-ladder
 ```
+
+## K1 analysis
+
+K1 is p99 `POST /v1/features` ≤ 20 ms and p50 ≤ 5 ms at 200 RPS, measured on
+the laptop with a direct read ladder (no simulator). November pack
+[`results/20261118-ladder/`](results/20261118-ladder/) had a 200 RPS knee:
+p50 8.85 ms, p99 675 ms.
+
+M1 baseline on 2026-12-19 ([`results/20261219-ladder-baseline/`](results/20261219-ladder-baseline/)):
+
+| RPS | p50 | p99 |
+| ---: | ---: | ---: |
+| 100 | 7.38 ms | 15.83 ms |
+| 200 | 8.23 ms | 66.49 ms |
+
+The py-spy profile ([`profile.svg`](results/20261219-ladder-baseline/profile.svg))
+and Redis `commandstats` show where the time went:
+
+- One request issued about 175 Redis commands, almost all `HGET`s inside
+  `merchant_read.lua`. Redis `EVAL`/`EVALSHA` cost about 0.59 ms; SLOWLOG was
+  empty; Redis CPU stayed near 20% at 200 RPS.
+- Sequential p50 was about 9.7 ms, so the floor was Python and the event loop,
+  not Redis CPU. The worker spent a large share of samples in
+  `EpollSelector.select`, FastAPI routing, and `BaseHTTPMiddleware`.
+- `features-api` CPU was about 168% at 200 RPS. When a read waited past the
+  50 ms Redis budget (ADR-023), the API fell back to ClickHouse. Those
+  fallbacks (580 / 24,001) inflated p99.
+
+What we tried:
+
+1. `uvicorn[standard]` (`uvloop` + `httptools`) and a pure ASGI request-id
+   middleware. p50 fell to 6.39 ms at 200 RPS, but p99 rose to 308 ms because
+   fallbacks rose to 1,526
+   ([`results/20261219-ladder-uvloop-asgi/`](results/20261219-ladder-uvloop-asgi/)).
+2. One Redis pipeline per request for watermarks, card zset, geo, and merchant
+   Lua ([`results/20261219-ladder-pipeline/`](results/20261219-ladder-pipeline/)).
+   At 200 RPS: p50 **5.16 ms**, p99 **13.82 ms**, fallback 1 / 24,000.
+   API CPU fell to about 97%.
+
+Knee after the pipeline: none on the 100/200 ladder. p99 at 200 RPS meets K1.
+p50 is 5.16 ms, still 0.16 ms above the 5 ms bound. Next options if that
+remainder matters: drop per-request info logs on the hot path, a 100–200 ms
+watermark cache, or an O(1) materialized 24 h merchant counter on write
+(ADR-002/016 stay unchanged until then). A second API instance is not needed
+for this direct-read ladder.
 
 ## K1 / K2 + Redis (`make exp-k1k2`)
 

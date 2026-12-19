@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import logging
 import traceback
-from collections.abc import Awaitable, Callable
 from uuid import uuid4
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from starlette.responses import Response
+from starlette.datastructures import MutableHeaders
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from schemas import AppProblem, FieldError, mask_pans
 from schemas.errors import problem_body, type_for_http
@@ -44,21 +44,40 @@ def _unhandled_response(request: Request, exc: BaseException) -> JSONResponse:
     )
 
 
-def install_request_id_middleware(app: FastAPI) -> None:
-    @app.middleware("http")
-    async def correlation(
-        request: Request,
-        call_next: Callable[[Request], Awaitable[Response]],
-    ) -> Response:
-        incoming = request.headers.get("x-request-id", "").strip()
+class RequestIdMiddleware:
+    """Pure ASGI request-id middleware. Avoids BaseHTTPMiddleware overhead."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        incoming = ""
+        for key, value in scope.get("headers", []):
+            if key == b"x-request-id":
+                incoming = value.decode("latin-1").strip()
+                break
         request_id = incoming or str(uuid4())
-        request.state.request_id = request_id
+        scope.setdefault("state", {})["request_id"] = request_id
+
+        async def send_with_id(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                headers = MutableHeaders(scope=message)
+                headers["X-Request-ID"] = request_id
+            await send(message)
+
         try:
-            response = await call_next(request)
+            await self.app(scope, receive, send_with_id)
         except Exception as exc:
+            request = Request(scope, receive)
             response = _unhandled_response(request, exc)
-        response.headers["X-Request-ID"] = request_id
-        return response
+            await response(scope, receive, send_with_id)
+
+
+def install_request_id_middleware(app: FastAPI) -> None:
+    app.add_middleware(RequestIdMiddleware)
 
 
 def install_error_handlers(app: FastAPI) -> None:

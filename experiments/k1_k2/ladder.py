@@ -42,7 +42,9 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     stamp = datetime.now(UTC).strftime("%Y%m%d")
-    out_dir = _RESULTS / f"{stamp}-ladder"
+    label = os.environ.get("LABEL", "").strip()
+    suffix = f"-{label}" if label else ""
+    out_dir = _RESULTS / f"{stamp}-ladder{suffix}"
     out_dir.mkdir(parents=True, exist_ok=True)
     print(f"results → {out_dir}", flush=True)
 
@@ -146,6 +148,7 @@ def main(argv: list[str] | None = None) -> int:
     config = {
         "git_sha": _git_sha(),
         "target": "direct",
+        "label": label or None,
         "rates": list(rates),
         "duration": duration,
         "no_backfill": True,
@@ -259,7 +262,17 @@ def _redis_commandstats() -> dict[str, Any]:
 
 def _redis_cli(*args: str) -> str:
     completed = subprocess.run(  # noqa: S603
-        [*_COMPOSE, "exec", "-T", "redis", "redis-cli", *args],
+        [
+            *_COMPOSE,
+            "exec",
+            "-T",
+            "redis",
+            "sh",
+            "-c",
+            'redis-cli -a "$REDIS_PASSWORD" --no-auth-warning "$@"',
+            "redis-cli",
+            *args,
+        ],
         cwd=_ROOT,
         check=False,
         capture_output=True,

@@ -61,6 +61,8 @@ Stand pack: [`results/20261213-nfr5-restart-both/`](results/20261213-nfr5-restar
 See [`failures/README.md`](failures/README.md). Default load **L = 50 RPS**
 (ladder 20261118; F7 VALID pack not available yet). Fast windows by default
 (10s / 20s / 10s); core matrix skips delay faults (~10 min with `SKIP_SETUP=1`).
+Fresh/stale probes use the ClickHouse SQL oracle; fallback probes use the
+`features.updates` snapshot. The 20261127 pack is the pre-fix measurement.
 
 ```bash
 make exp-failure C=redis F=stop

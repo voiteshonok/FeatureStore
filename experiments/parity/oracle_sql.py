@@ -31,13 +31,22 @@ def stream_specs(entity: str) -> tuple[FeatureSpec, ...]:
     return tuple(spec for spec in CATALOG if spec.entity == entity and spec.kind == "stream")
 
 
-def _card_expr(spec: FeatureSpec) -> str:
+def _ingest_pred(ingest_cutoff: bool) -> str:
+    if not ingest_cutoff:
+        return ""
+    return " AND toUnixTimestamp64Milli(ingest_time) <= {ingest_before_ms:Int64}"
+
+
+def _card_expr(spec: FeatureSpec, *, ingest_cutoff: bool = False) -> str:
     if spec.window is None:
         msg = f"{spec.name} has no window"
         raise ValueError(msg)
     window_ms = int(spec.window.total_seconds() * 1000)
     event_ms = "toUnixTimestamp64Milli(event_time)"
-    in_window = f"({event_ms} > {{t_ms:Int64}} - {window_ms} AND {event_ms} <= {{t_ms:Int64}})"
+    in_window = (
+        f"({event_ms} > {{t_ms:Int64}} - {window_ms} AND {event_ms} <= {{t_ms:Int64}}"
+        f"{_ingest_pred(ingest_cutoff)})"
+    )
     if spec.agg == "count":
         return f"countIf({in_window}) AS `{spec.name}`"
     if spec.agg == "sum":
@@ -46,9 +55,12 @@ def _card_expr(spec: FeatureSpec) -> str:
     raise ValueError(msg)
 
 
-def _merchant_expr(spec: FeatureSpec) -> str:
+def _merchant_expr(spec: FeatureSpec, *, ingest_cutoff: bool = False) -> str:
     bucket = "intDiv(toUnixTimestamp64Milli(event_time), 60000)"
-    in_window = f"({bucket} >= {{minute_lo:Int64}} AND {bucket} <= {{minute_hi:Int64}})"
+    in_window = (
+        f"({bucket} >= {{minute_lo:Int64}} AND {bucket} <= {{minute_hi:Int64}}"
+        f"{_ingest_pred(ingest_cutoff)})"
+    )
     if spec.agg == "count":
         return f"countIf({in_window}) AS `{spec.name}`"
     if spec.agg == "decline_rate":
@@ -62,8 +74,13 @@ def _merchant_expr(spec: FeatureSpec) -> str:
     raise ValueError(msg)
 
 
-def build_queries() -> OracleQueries:
-    """Build card/merchant SELECT lists from the current catalog."""
+def build_queries(*, ingest_cutoff: bool = False) -> OracleQueries:
+    """Build card/merchant SELECT lists from the current catalog.
+
+    ``ingest_cutoff`` adds ADR-005 slack: only events with
+    ``ingest_time <= ingest_before_ms`` contribute. Bind that parameter
+    at query time.
+    """
     cards = stream_specs("card")
     merchants = stream_specs("merchant")
     if not cards:
@@ -73,8 +90,10 @@ def build_queries() -> OracleQueries:
         msg = "catalog has no stream merchant features"
         raise ValueError(msg)
 
-    card_select = ",\n  ".join(_card_expr(spec) for spec in cards)
-    merchant_select = ",\n  ".join(_merchant_expr(spec) for spec in merchants)
+    card_select = ",\n  ".join(_card_expr(spec, ingest_cutoff=ingest_cutoff) for spec in cards)
+    merchant_select = ",\n  ".join(
+        _merchant_expr(spec, ingest_cutoff=ingest_cutoff) for spec in merchants
+    )
     card_sql = (
         "SELECT\n  card_token,\n  "
         f"{card_select}\n"
@@ -147,6 +166,7 @@ def fetch_card_features(
     card_tokens: Sequence[str],
     *,
     t_ms: int,
+    ingest_before_ms: int | None = None,
 ) -> dict[str, dict[str, int | float]]:
     if not card_tokens:
         return {}
@@ -154,9 +174,12 @@ def fetch_card_features(
         token: {name: 0 for name in queries.card_features} for token in card_tokens
     }
     for batch in _chunks(card_tokens):
+        parameters: dict[str, Any] = {"ids": batch, "t_ms": t_ms}
+        if ingest_before_ms is not None:
+            parameters["ingest_before_ms"] = ingest_before_ms
         result = client.query(
             queries.card_sql,
-            parameters={"ids": batch, "t_ms": t_ms},
+            parameters=parameters,
         )
         found = _rows_to_features(
             result.result_rows,
@@ -174,6 +197,7 @@ def fetch_merchant_features(
     merchant_ids: Sequence[str],
     *,
     t_ms: int,
+    ingest_before_ms: int | None = None,
 ) -> dict[str, dict[str, int | float]]:
     if not merchant_ids:
         return {}
@@ -189,13 +213,16 @@ def fetch_merchant_features(
         merchant_id: dict(defaults) for merchant_id in merchant_ids
     }
     for batch in _chunks(merchant_ids):
+        parameters: dict[str, Any] = {
+            "ids": batch,
+            "minute_lo": minute_lo,
+            "minute_hi": minute_hi,
+        }
+        if ingest_before_ms is not None:
+            parameters["ingest_before_ms"] = ingest_before_ms
         result = client.query(
             queries.merchant_sql,
-            parameters={
-                "ids": batch,
-                "minute_lo": minute_lo,
-                "minute_hi": minute_hi,
-            },
+            parameters=parameters,
         )
         found = _rows_to_features(
             result.result_rows,

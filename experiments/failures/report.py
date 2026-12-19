@@ -76,11 +76,10 @@ def k6_p99_ms(summary: Mapping[str, Any]) -> float | None:
     if not isinstance(duration, Mapping):
         return None
     values = duration.get("values")
-    if not isinstance(values, Mapping):
-        return None
+    payload = values if isinstance(values, Mapping) else duration
     for key in ("p(99)", "p99"):
-        if key in values:
-            return float(values[key])
+        if key in payload:
+            return float(payload[key])
     return None
 
 
@@ -328,9 +327,17 @@ def build_report(
             "## Summary",
             "",
             f"- L RPS: **{config.get('rps')}** (from ladder 20261118; not a VALID F7 pack)",
-            f"- Seed: `{config.get('seed')}`",
+            f"- Seed: `{config.get('seed')}` "
+            f"(backfill `{config.get('backfill_seed', config.get('seed'))}`, "
+            f"live `{config.get('live_seed', '—')}`)",
+            f"- Run ids: backfill `{config.get('backfill_run_id', '—')}`, "
+            f"live `{config.get('live_run_id', '—')}`",
             f"- Fault duration: **{config.get('fault_duration_s')}** s",
             f"- K3 (fault window): **{_pct(k3_fault)}**",
+            f"- K3 status (fault): **{_pct(_as_float(config.get('k3_status_fault')))}**",
+            f"- K3 values (fault): **{_pct(_as_float(config.get('k3_values_fault')))}**",
+            f"- Baseline value-match (oracle control): "
+            f"**{_pct(_as_float(config.get('baseline_value_match')))}**",
             f"- K3 (all phases): **{_pct(k3_all)}**",
             f"- Time to first fallback/degraded: **{_fmt_s(detect_s)}**",
             f"- Time to first fresh after heal: **{_fmt_s(recover_s)}**",
@@ -356,6 +363,9 @@ def build_report(
             f"- Status legal: **{prober.status_legal}**",
             f"- Value match: **{prober.value_ok}**",
             f"- K3 ok: **{prober.k3_ok}**",
+            f"- Oracle counts: `{json.dumps(config.get('oracle_counts') or {}, sort_keys=True)}`",
+            "- Fresh/stale probes use the ClickHouse SQL oracle; "
+            "fallback probes use the last `features.updates` snapshot.",
             "",
             "## Degradation journal (US-3.4)",
             "",
@@ -371,14 +381,27 @@ def build_report(
     lines.extend(["", "## Phases", ""])
     for phase in phases:
         bucket = prober.by_phase.get(phase.name, {})
+        total = int(bucket.get("total", 0) or 0)
+        status_rate = (int(bucket.get("status_legal", 0)) / total) if total else None
+        value_rate = (int(bucket.get("value_ok", 0)) / total) if total else None
         lines.append(
             f"- **{phase.name}** {phase.started_unix:.0f}→{phase.ended_unix:.0f} "
             f"({phase.ended_unix - phase.started_unix:.0f}s); "
             f"prober k3={_pct(prober.k3(phase=phase.name))}; "
-            f"n={bucket.get('total', 0)}"
+            f"status={_pct(status_rate)}; "
+            f"value={_pct(value_rate)}; "
+            f"n={total}"
         )
     lines.append("")
     return "\n".join(lines) + "\n"
+
+
+def _as_float(value: object) -> float | None:
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, (int, float)):
+        return float(value)
+    return None
 
 
 def _pct(value: float | None) -> str:

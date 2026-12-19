@@ -8,6 +8,7 @@ from failures.report import (
     build_report,
     compute_k3,
     counter_value,
+    k6_p99_ms,
 )
 
 
@@ -121,6 +122,13 @@ def test_counter_value_reads_k6_export() -> None:
     assert counter_value(_k6(), "feat_resp_non_fresh") == 100.0
 
 
+def test_k6_p99_reads_flat_summary_export() -> None:
+    nested = _k6()
+    assert k6_p99_ms(nested) == 12.0
+    flat = {"metrics": {"http_req_duration": {"p(99)": 6555.86, "avg": 1364.0}}}
+    assert k6_p99_ms(flat) == 6555.86
+
+
 def test_build_report_contains_k3(tmp_path: Path) -> None:
     _ = tmp_path
     stats = ProberStats()
@@ -139,9 +147,17 @@ def test_build_report_contains_k3(tmp_path: Path) -> None:
             "validity_reasons": [],
             "rps": 50,
             "seed": 42,
+            "backfill_seed": 42,
+            "live_seed": 43,
+            "backfill_run_id": "warm-fail-42",
+            "live_run_id": "live-redis-stop-42",
             "fault_duration_s": 600,
             "journal_expected": 100,
             "journal_match": True,
+            "k3_status_fault": 1.0,
+            "k3_values_fault": 1.0,
+            "baseline_value_match": 1.0,
+            "oracle_counts": {"snapshot": 1},
         },
         k6_summary=_k6(),
         prober=stats,
@@ -162,6 +178,10 @@ def test_build_report_contains_k3(tmp_path: Path) -> None:
         k6_non_fresh=100.0,
     )
     assert "K3 (fault window)" in report
+    assert "K3 status (fault)" in report
+    assert "K3 values (fault)" in report
+    assert "Baseline value-match (oracle control)" in report
     assert "validity: **VALID**" in report
     assert "Journal unique request_id: **100**" in report
     assert "Match: **yes**" in report
+    assert "fallback probes use the last `features.updates` snapshot" in report

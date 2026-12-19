@@ -37,6 +37,10 @@ def test_build_queries_covers_all_stream_features() -> None:
     assert "event_time) > {t_ms:Int64}" in queries.card_sql.replace(" ", "") or (
         "> {t_ms:Int64}" in queries.card_sql
     )
+    cutoff = build_queries(ingest_cutoff=True)
+    assert "ingest_before_ms" in cutoff.card_sql
+    assert "ingest_before_ms" in cutoff.merchant_sql
+    assert "ingest_before_ms" not in queries.card_sql
 
 
 def test_unknown_card_agg_raises(monkeypatch: pytest.MonkeyPatch) -> None:

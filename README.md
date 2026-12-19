@@ -80,9 +80,21 @@ docker compose -f infra/docker-compose.yml --profile sim run --rm simulator \
   burst --card-index 0 --count 12 --seed 42 --url http://ingestion:8000
 # fill a few minutes of history through ingestion:
 make backfill      # 3m at 200 TPS, about 5 minutes wall time; override BACKFILL, TPS, SEND_RATE, SEED
+# direct Kafka seed (bypasses HTTP; used for K5 / large parity stands):
+make seed-log      # default 100k / 1h; K5 uses EVENTS=1000000 HOURS=23
+# online store rebuild from Kafka (ADR-024):
+make rebuild
+# measurement packs (see experiments/README.md):
+make exp-parity              # K4 online vs ClickHouse FINAL
+make exp-rebuild             # K5 rebuild timing + post-parity
+make exp-restart TARGET=both # NFR-5 kill -9 writers under load
 ```
 
 `make backfill` runs the simulator image once. It does not start with the `sim` profile, so a live simulator and a warmup are not launched together. The default is 3 minutes of history at 200 TPS: 36,000 primary events, plus duplicates and retries. At the measured ingestion rate of about 130 posts per second that finishes in about 5 minutes. `--send-rate` stays a ceiling of 2,000/s; the JSON line reports the event count, elapsed time, achieved post rate, `http_422`, `http_503`, and the `event_time` bounds. A full day is `make backfill BACKFILL=23h`. `--backfill` must be shorter than 24 h, because ingestion rejects older events. The warmup posts to ingestion, which publishes the accepted events to Kafka.
+
+`make seed-log` writes synthetic events straight into `transactions.raw` (no
+ingestion HTTP). `make rebuild` stops `features-worker`, replays the Kafka
+lookback into Redis, and rewrites `fs:meta` ([ADR-024](docs/adr/024-online-store-rebuild.md)).
 
 Run checks locally:
 
@@ -105,11 +117,14 @@ With the stack up (`make secret up`) and the dashboard at http://localhost:8081:
 ```bash
 make chaos-redis-stop    # features serve fallback; dashboard → Fallback mode (≤10 s)
 make chaos-redis-start   # restore Redis + online writer/api → normal
-make chaos-redis-flush   # FLUSHALL → store_uninitialized fallback until stage-6 rebuild
+# Redis data loss → rebuild (ADR-023 + ADR-024):
+make chaos-redis-flush   # FLUSHALL → store_uninitialized fallback
+make rebuild             # replay transactions.raw → restore fs:meta
 ```
 
 Measured K3 packs: [`experiments/results/20261127-failures/summary.md`](experiments/results/20261127-failures/summary.md).
-Semantics: [ADR-023](docs/adr/023-fallback-serving.md).
+K5 rebuild pack: [`experiments/results/20261213-k5-rebuild/`](experiments/results/20261213-k5-rebuild/).
+Semantics: [ADR-023](docs/adr/023-fallback-serving.md), [ADR-024](docs/adr/024-online-store-rebuild.md).
 
 ## Metrics
 

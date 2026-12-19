@@ -1,0 +1,15 @@
+{
+  "accepted": 8957,
+  "ch_duped": 0,
+  "ch_lost": 0,
+  "clickhouse_dup_gap": 0,
+  "clickhouse_rows": 8957,
+  "duped": 0,
+  "lost": 0,
+  "redis_card_duped": 0,
+  "redis_card_lost": 0,
+  "redis_card_members": 8957,
+  "redis_merchant_duped": 0,
+  "redis_merchant_lost": 0,
+  "redis_merchant_minute_counts": 8957
+}

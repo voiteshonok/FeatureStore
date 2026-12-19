@@ -1,15 +1,15 @@
--- Single write path for one transaction event (ADR-003, ADR-016, ADR-017, T5.7).
+-- Single write path for one transaction event (ADR-003, ADR-016, ADR-017, T5.7, ADR-024).
 -- KEYS: card zset, merchant features hash (mfeat), partition watermark, geo point,
 --       fs:meta
 -- ARGV: offset, event_time_ms, member, now_ms, trim_ms, amount, declined,
 --       minute_expire_at_ms, hour_expire_at_ms, key_expire_at_ms,
---       ingest_time_ms, has_geo, geo
--- Returns "uninitialized" when fs:meta is missing (no writes),
+--       ingest_time_ms, has_geo, geo, require_meta ('1' or '0')
+-- Returns "uninitialized" when require_meta is '1' and fs:meta is missing (no writes),
 -- "dup" when offset is at or below the partition watermark,
 -- "dup_event" when the card member was already present (ZADD added 0),
 -- else "applied".
 
-if redis.call('EXISTS', KEYS[5]) == 0 then
+if ARGV[14] == '1' and redis.call('EXISTS', KEYS[5]) == 0 then
   return 'uninitialized'
 end
 

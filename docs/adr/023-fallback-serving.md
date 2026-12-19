@@ -114,13 +114,13 @@ stable RPS from F7.
 - **HTTP 503 instead of `default` when both stores are down** — contradicts the
   design-doc failure table and removes a usable scoring response.
 
-### Stage-6 rebuild contract (checklist)
+### Rebuild contract (checklist)
 
 After Redis data loss, rebuild is: FLUSH (or empty volume) → replay from Kafka →
 write ``fs:meta`` with ``generation+1`` and ``source=rebuild`` only at the end.
 While replay runs, the API serves fallback (`store_uninitialized` until meta
-exists). ``make rebuild`` is the operator entry point (stage 6); this ADR only
-fixes the marker semantics.
+exists). ``make rebuild`` is the operator entry point; this ADR only fixes the
+marker semantics. Full procedure: [ADR-024](024-online-store-rebuild.md).
 
 ## Consequences
 

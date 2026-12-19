@@ -246,6 +246,28 @@ services:
       - app
       - data
 
+  # One-shot Redis rebuild from transactions.raw (ADR-024). Profile tools only.
+  # entrypoint so `compose run … --flush` appends args instead of replacing CMD.
+  features-rebuild:
+    build:
+      context: ..
+      dockerfile: services/features/Dockerfile
+    image: featurestore/features-worker:${IMAGE_TAG:-dev}
+    entrypoint: ["python", "-m", "features.rebuild"]
+    restart: "no"
+    profiles: ["tools"]
+    environment:
+      KAFKA_BOOTSTRAP: kafka:9092
+      REDIS_URL: redis://:${REDIS_PASSWORD:?run make secret}@redis:6379/0
+    depends_on:
+      kafka:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - app
+      - data
+
   features-offline:
     <<: *service-defaults
     build:

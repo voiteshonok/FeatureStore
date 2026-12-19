@@ -317,6 +317,10 @@ start detection again and the stream resumes on its own.
 | `impossible_travel` rule disabled | Geo velocity is computed but does not raise alerts | Enable after threshold tuning |
 | Synthetic event source | Distributions are modelled, not observed | Replay of an anonymised real dataset |
 
+Online Redis windows are rebuilt from Kafka with `make rebuild`
+([ADR-024](../adr/024-online-store-rebuild.md)); K5 pack:
+[`experiments/results/20261213-k5-rebuild/`](../../experiments/results/20261213-k5-rebuild/).
+
 ## References
 
 - [docs/architecture.md](../architecture.md) — Live stream (SSE)

@@ -1,0 +1,12 @@
+{"action": "kill", "container": "48fda6ca7aefb11e7ebe8fe580951ee13f1a48d501c6dcc695d62b2de9cff401", "kill_index": 1, "service": "features-worker", "ts": "2026-12-13T14:19:00.170461+00:00"}
+{"action": "up", "container": "48fda6ca7aefb11e7ebe8fe580951ee13f1a48d501c6dcc695d62b2de9cff401", "kill_index": 1, "service": "features-worker", "ts": "2026-12-13T14:19:00.690994+00:00"}
+{"action": "kill", "container": "290be7a5779b42cf592dcf8607158c57539e0d23205d8655179bf44699c4a50b", "kill_index": 1, "service": "features-offline", "ts": "2026-12-13T14:19:04.241175+00:00"}
+{"action": "up", "container": "290be7a5779b42cf592dcf8607158c57539e0d23205d8655179bf44699c4a50b", "kill_index": 1, "service": "features-offline", "ts": "2026-12-13T14:19:04.567892+00:00"}
+{"action": "kill", "container": "48fda6ca7aefb11e7ebe8fe580951ee13f1a48d501c6dcc695d62b2de9cff401", "kill_index": 2, "service": "features-worker", "ts": "2026-12-13T14:19:44.603820+00:00"}
+{"action": "up", "container": "48fda6ca7aefb11e7ebe8fe580951ee13f1a48d501c6dcc695d62b2de9cff401", "kill_index": 2, "service": "features-worker", "ts": "2026-12-13T14:19:45.016678+00:00"}
+{"action": "kill", "container": "290be7a5779b42cf592dcf8607158c57539e0d23205d8655179bf44699c4a50b", "kill_index": 2, "service": "features-offline", "ts": "2026-12-13T14:19:47.799913+00:00"}
+{"action": "up", "container": "290be7a5779b42cf592dcf8607158c57539e0d23205d8655179bf44699c4a50b", "kill_index": 2, "service": "features-offline", "ts": "2026-12-13T14:19:48.126435+00:00"}
+{"action": "kill", "container": "48fda6ca7aefb11e7ebe8fe580951ee13f1a48d501c6dcc695d62b2de9cff401", "kill_index": 3, "service": "features-worker", "ts": "2026-12-13T14:20:29.440453+00:00"}
+{"action": "up", "container": "48fda6ca7aefb11e7ebe8fe580951ee13f1a48d501c6dcc695d62b2de9cff401", "kill_index": 3, "service": "features-worker", "ts": "2026-12-13T14:20:29.857191+00:00"}
+{"action": "kill", "container": "290be7a5779b42cf592dcf8607158c57539e0d23205d8655179bf44699c4a50b", "kill_index": 3, "service": "features-offline", "ts": "2026-12-13T14:20:33.286928+00:00"}
+{"action": "up", "container": "290be7a5779b42cf592dcf8607158c57539e0d23205d8655179bf44699c4a50b", "kill_index": 3, "service": "features-offline", "ts": "2026-12-13T14:20:33.660021+00:00"}

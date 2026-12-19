@@ -1,0 +1,12 @@
+{
+  "accepted": 1000,
+  "achieved_tps": 195.0,
+  "duplicates": 12,
+  "elapsed_s": 5.2,
+  "failed": 0,
+  "generated": 1012,
+  "http_422": 0,
+  "http_503": 3,
+  "retries": 3,
+  "sent": 1015
+}

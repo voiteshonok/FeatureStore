@@ -49,6 +49,7 @@ testpaths = [
     "experiments/parity/tests",
     "experiments/rebuild/tests",
     "experiments/restart/tests",
+    "experiments/alert_latency/tests",
     "tools/pan_scan/tests",
     "tools/seed_log/tests",
     "tests/docs",
@@ -94,6 +95,7 @@ src = [
     "experiments/parity",
     "experiments/rebuild",
     "experiments/restart",
+    "experiments/alert_latency",
     "tools",
 ]
 
@@ -109,6 +111,7 @@ select = ["E", "F", "I", "B", "UP", "S", "ASYNC"]
 "experiments/parity/run.py" = ["S603", "S607"]
 "experiments/rebuild/*.py" = ["S603", "S607"]
 "experiments/restart/*.py" = ["S603", "S607"]
+"experiments/alert_latency/*.py" = ["S603", "S607"]
 "tools/seed_log/seed.py" = ["S603", "S607"]
 
 [tool.mypy]

@@ -1,8 +1,8 @@
 # Experiments
 
 Measurement packs for diploma criteria K1/K2, Redis memory (R4), K3
-failure experiments (T5.10), online/offline parity (K4), rebuild (K5), and
-writer restart (NFR-5).
+failure experiments (T5.10), online/offline parity (K4), rebuild (K5),
+writer restart (NFR-5), and alert latency (NFR-3).
 
 | Experiment | Measures | Make |
 | --- | --- | --- |
@@ -12,6 +12,7 @@ writer restart (NFR-5).
 | [`parity`](parity/) | K4 online vs ClickHouse FINAL stream features | `make exp-parity` |
 | [`rebuild`](rebuild/) | K5 rebuild time + US-4.3 post-parity | `make exp-rebuild` |
 | [`restart`](restart/) | NFR-5 kill -9 writers under load | `make exp-restart` |
+| [`alert_latency`](alert_latency/) | NFR-3 event → operator SSE alert | `make exp-alert-latency` |
 
 ## Online/offline parity / K4 (`make exp-parity`)
 
@@ -55,6 +56,18 @@ make exp-restart TARGET=both TPS=50 DURATION=180
 
 Stand pack: [`results/20261213-nfr5-restart-both/`](results/20261213-nfr5-restart-both/)
 (NFR-5 PASS: lost=0, duped=0, parity K4=1.0 under `kill -9` of both writers).
+
+## Alert latency / NFR-3 (`make exp-alert-latency`)
+
+See [`alert_latency/README.md`](alert_latency/README.md). Sequential card burst
+through ingestion; `t0` is the 202 on the 6th payment; `t1` is the matching
+alert on the dashboard SSE stream. Idle first, then 200 TPS background load
+with anomalies off. Goal: load p95 ≤ 5 s.
+
+```bash
+make exp-alert-latency
+REPEATS=2 make exp-alert-latency
+```
 
 ## Failure experiments / K3 (`make exp-failure`)
 

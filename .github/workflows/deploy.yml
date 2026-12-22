@@ -1,0 +1,54 @@
+name: Deploy
+
+# Push to release: full CI, then deploy that commit to featurestore-prod.
+# Manual run (from the release branch): deploy any ref without CI, for rollback.
+on:
+  push:
+    branches: [release]
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Tag, branch or commit to deploy"
+        required: true
+
+permissions:
+  contents: read
+
+# One deploy at a time; a running deploy is never cancelled halfway.
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  ci:
+    if: github.event_name == 'push'
+    uses: ./.github/workflows/ci.yml
+
+  deploy:
+    needs: ci
+    if: >-
+      !cancelled() &&
+      (needs.ci.result == 'success' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment:
+      name: production
+      url: https://featurestore-vv.duckdns.org
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: eu-north-1
+      - name: Deploy through SSM Run Command
+        env:
+          # The commit, not the branch name: exactly what CI has tested.
+          REF: ${{ inputs.ref || github.sha }}
+        run: bash infra/aws/remote-deploy.sh "$REF"
+      - name: Public endpoint answers
+        run: >-
+          curl -fsS --retry 6 --retry-delay 5 --retry-all-errors --max-time 10
+          https://featurestore-vv.duckdns.org/api/ready

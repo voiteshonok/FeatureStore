@@ -9,7 +9,6 @@ dependencies = [
     "features",
     "detection",
     "gateway",
-    "matplotlib>=3.11.2",
 ]
 
 [dependency-groups]
@@ -32,6 +31,7 @@ dev = [
     "types-PyYAML>=6.0",
     "baseline",
     "jsonschema>=4.26.0",
+    "matplotlib>=3.11.2",
 ]
 
 [tool.pytest.ini_options]

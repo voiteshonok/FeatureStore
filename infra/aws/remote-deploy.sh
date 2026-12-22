@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Deploy a git ref to featurestore-prod from the laptop, without SSH:
+# Deploy a git ref to featurestore-prod from the laptop or GitHub Actions, without SSH:
 # sets GIT_REF in Parameter Store, runs deploy.sh through SSM Run Command, waits,
 # prints the output and exits with the deploy's exit code.
 #
@@ -9,7 +9,11 @@ set -Eeuo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=config.sh
 . "$SCRIPT_DIR/config.sh"
-export AWS_PROFILE="${AWS_PROFILE:-featurestore}"
+# Laptop: named profile. CI: temporary OIDC credentials are already in the environment,
+# and a profile that does not exist on the runner would make every aws call fail.
+if [[ -z "${AWS_ACCESS_KEY_ID:-}" ]]; then
+  export AWS_PROFILE="${AWS_PROFILE:-featurestore}"
+fi
 
 REF="${1:-}"
 [[ -n "$REF" ]] || die "usage: remote-deploy.sh <branch|tag|commit>"

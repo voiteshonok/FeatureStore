@@ -60,8 +60,8 @@ services:
   kafka:
     environment:
       KAFKA_HEAP_OPTS: -Xms512m -Xmx768m
-    # kafka-topics.sh is a second JVM in this container. Without its own heap it
-    # inherits the broker's KAFKA_HEAP_OPTS and exceeds the 10s healthcheck timeout.
+    # kafka-topics.sh is a second JVM in this container. It needs its own heap,
+    # and on the production host the probe still takes about 20-30s.
     healthcheck:
       test:
         [
@@ -69,9 +69,9 @@ services:
           "KAFKA_HEAP_OPTS='-Xms32m -Xmx128m' /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list",
         ]
       interval: 15s
-      timeout: 20s
+      timeout: 60s
       retries: 10
-      start_period: 20s
+      start_period: 60s
     deploy:
       resources:
         limits:

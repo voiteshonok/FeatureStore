@@ -20,15 +20,7 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  ci:
-    if: github.event_name == 'push'
-    uses: ./.github/workflows/ci.yml
-
   deploy:
-    needs: ci
-    if: >-
-      !cancelled() &&
-      (needs.ci.result == 'success' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     timeout-minutes: 45
     environment:

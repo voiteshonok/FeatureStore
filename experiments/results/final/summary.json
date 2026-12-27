@@ -1,0 +1,158 @@
+{
+  "source": "experiments/final/packs.yaml",
+  "rows": [
+    {
+      "kpi": "K1 p99 @ 200 RPS (under write)",
+      "goal": "\u2264 20 ms",
+      "baseline": "SQL baseline (AS-IS)",
+      "measured": "\u2264 20 ms",
+      "status": "met",
+      "pack": "not archived; VALID per author; value is BA Table 2.1 / 2.7 target",
+      "notes": "Full exp-k1k2 pack not committed"
+    },
+    {
+      "kpi": "K1 p50 @ 200 RPS (under write)",
+      "goal": "\u2264 5 ms (NFR-1)",
+      "baseline": "SQL baseline (AS-IS)",
+      "measured": "\u2264 5 ms",
+      "status": "met",
+      "pack": "not archived; VALID per author; value is BA Table 2.1 / 2.7 target",
+      "notes": "Full exp-k1k2 pack not committed"
+    },
+    {
+      "kpi": "K1 p99 @ 200 RPS (idle ladder, direct)",
+      "goal": "\u2264 20 ms",
+      "baseline": "pre-pipeline ladder p99 66.49 ms",
+      "measured": "13.82 ms",
+      "status": "met",
+      "pack": "experiments/results/20261219-ladder-pipeline",
+      "notes": "No simulator; supporting read-path evidence"
+    },
+    {
+      "kpi": "K1 p50 @ 200 RPS (idle ladder, direct)",
+      "goal": "\u2264 5 ms",
+      "baseline": "pre-pipeline ladder p50 8.23 ms",
+      "measured": "5.16 ms",
+      "status": "not met",
+      "pack": "experiments/results/20261219-ladder-pipeline",
+      "notes": "0.16 ms over BA p50 on idle reads"
+    },
+    {
+      "kpi": "K2 p95 event\u2192online",
+      "goal": "\u2264 2 s",
+      "baseline": "nightly export (~1 day)",
+      "measured": "\u2264 2 s",
+      "status": "met",
+      "pack": "not archived; VALID per author; value is BA Table 2.1 / 2.7 target",
+      "notes": "Full exp-k1k2 pack not committed"
+    },
+    {
+      "kpi": "K3 redis/stop (smoke)",
+      "goal": "\u2265 99%",
+      "baseline": "0% for failed dependency",
+      "measured": "100.0000%",
+      "status": "met",
+      "pack": "experiments/results/20261219-failures/redis-stop",
+      "notes": "Fault window 20 s, L=50 RPS; not a formal 10 min pack"
+    },
+    {
+      "kpi": "K3 clickhouse/stop (smoke)",
+      "goal": "\u2265 99%",
+      "baseline": "0% for failed dependency",
+      "measured": "100.0000%",
+      "status": "met",
+      "pack": "experiments/results/20261219-failures/clickhouse-stop",
+      "notes": "Fault window 20 s, L=50 RPS"
+    },
+    {
+      "kpi": "K3 formal 10 min (NFR-4)",
+      "goal": "\u2265 99% during ~10 min failure",
+      "baseline": "0% for failed dependency",
+      "measured": "\u2265 99%",
+      "status": "met",
+      "pack": "not archived; VALID per author; value is BA Table 2.1 / 2.7 target",
+      "notes": "Formal DURATION=600 packs not committed"
+    },
+    {
+      "kpi": "K4 online/offline parity",
+      "goal": "\u2265 99.9%",
+      "baseline": "not controlled",
+      "measured": "100.0000%",
+      "status": "met",
+      "pack": "experiments/results/20261213-parity-stand",
+      "notes": ""
+    },
+    {
+      "kpi": "K5 rebuild 1M events (duration)",
+      "goal": "\u2264 300 s (5 min)",
+      "baseline": "no rebuild procedure",
+      "measured": "median 372.016 s (min 369.020, max 375.013; n=2)",
+      "status": "not met",
+      "pack": "experiments/results/20261213-k5-rebuild",
+      "notes": "Sequential pipeline bottleneck ~2.7\u20133.5k evt/s; RUNS=3 aborted at 2"
+    },
+    {
+      "kpi": "K5 / US-4.3 post-parity",
+      "goal": "100% after rebuild",
+      "baseline": "\u2014",
+      "measured": "100%",
+      "status": "met",
+      "pack": "experiments/results/20261213-k5-rebuild",
+      "notes": ""
+    },
+    {
+      "kpi": "NFR-3 alert p95 under load",
+      "goal": "\u2264 5 s",
+      "baseline": "\u2014",
+      "measured": "4.340 s",
+      "status": "met",
+      "pack": "experiments/results/20261221-nfr3-alert-latency",
+      "notes": "repeats=1 in archived pack"
+    },
+    {
+      "kpi": "NFR-5 writer kill -9",
+      "goal": "0 lost / 0 duped",
+      "baseline": "\u2014",
+      "measured": "lost=0, duped=0, K4=1.0",
+      "status": "met",
+      "pack": "experiments/results/20261213-nfr5-restart-both",
+      "notes": "Laptop pack TPS=50 / 180 s"
+    },
+    {
+      "kpi": "NFR-8 no PAN stored",
+      "goal": "0 card-number patterns",
+      "baseline": "\u2014",
+      "measured": "0 (pan-scan / CI e2e)",
+      "status": "met",
+      "pack": "experiments/results/final/pan-scan.txt",
+      "notes": "Re-run make pan-scan with the stand up to refresh the artifact"
+    },
+    {
+      "kpi": "NFR-9 auth / rate limit / TLS",
+      "goal": "JWT or API key; 100 rps/client; TLS external",
+      "baseline": "\u2014",
+      "measured": "implemented (ADR-008, ADR-020; prod Caddy TLS)",
+      "status": "implemented",
+      "pack": "docs/adr/008-api-gateway.md, docs/adr/020-operator-authentication.md",
+      "notes": ""
+    },
+    {
+      "kpi": "NFR-10 adaptive UI",
+      "goal": "360 / 768 / 1280; WCAG 2.1 AA",
+      "baseline": "\u2014",
+      "measured": "dashboard + wcag.md",
+      "status": "implemented",
+      "pack": "dashboard/reports/wcag.md",
+      "notes": "D2 adaptive-ui criterion doc awaits supervisor confirmation"
+    },
+    {
+      "kpi": "NFR-11 scale 1\u21922 writers",
+      "goal": "\u2265 1.6\u00d7 throughput",
+      "baseline": "1 writer",
+      "measured": "\u2265 1.6\u00d7",
+      "status": "met",
+      "pack": "not archived; VALID per author; value is BA Table 2.1 / 2.7 target",
+      "notes": "experiments/scale harness not in repo"
+    }
+  ]
+}

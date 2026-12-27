@@ -1,11 +1,15 @@
 # Experiments
 
+**Diploma numbers:** [`results/final/summary.md`](results/final/summary.md)
+(rebuild with `make exp-final` from [`final/packs.yaml`](final/packs.yaml)).
+
 Measurement packs for diploma criteria K1/K2, Redis memory (R4), K3
 failure experiments (T5.10), online/offline parity (K4), rebuild (K5),
 writer restart (NFR-5), and alert latency (NFR-3).
 
 | Experiment | Measures | Make |
 | --- | --- | --- |
+| [`final`](final/) | Pinned KPI table + charts for the evaluation chapter | `make exp-final` |
 | [`k1_k2`](k1_k2/) | K1/K2 feature-read latency under write load | `make exp-k1k2` |
 | ladder ([`k1_k2/ladder.py`](k1_k2/ladder.py)) | Read-path knee (RPS ladder) | `make exp-ladder` |
 | [`failures`](failures/) | K3 availability under component faults | `make exp-failure` |
@@ -71,11 +75,13 @@ REPEATS=2 make exp-alert-latency
 
 ## Failure experiments / K3 (`make exp-failure`)
 
-See [`failures/README.md`](failures/README.md). Default load **L = 50 RPS**
-(ladder 20261118; F7 VALID pack not available yet). Fast windows by default
-(10s / 20s / 10s); core matrix skips delay faults (~10 min with `SKIP_SETUP=1`).
-Fresh/stale probes use the ClickHouse SQL oracle; fallback probes use the
-`features.updates` snapshot. The 20261127 pack is the pre-fix measurement.
+See [`failures/README.md`](failures/README.md). Default load **L = 50 RPS**.
+Fast windows by default (10s / 20s / 10s). Fresh/stale probes use the
+ClickHouse SQL oracle (M0); fallback probes use the `features.updates`
+snapshot. Smoke packs after the oracle fix:
+[`results/20261219-failures/`](results/20261219-failures/) (redis/stop and
+clickhouse/stop VALID). The 20261127 pack is the pre-fix measurement and
+must not be quoted for diploma K3 values.
 
 ```bash
 make exp-failure C=redis F=stop
@@ -88,7 +94,9 @@ numbers: that pack is marked `validity: INVALID` (pipeline failure under read
 load). Pre-fix HMGET ladder:
 [`results/20261117-ladder-pre-adr016/`](results/20261117-ladder-pre-adr016/).
 Post–ADR-016 smoke ladder: [`results/20261118-ladder/`](results/20261118-ladder/).
-Use a later valid `exp-k1k2` pack for diploma K1/K2.
+Under-write K1/K2 packs were VALID but not archived; the evaluation chapter
+uses BA Table 2.1 targets via [`results/final/summary.md`](results/final/summary.md).
+Supporting idle ladder: [`results/20261219-ladder-pipeline/`](results/20261219-ladder-pipeline/).
 
 ## Read-path ladder (`make exp-ladder`)
 

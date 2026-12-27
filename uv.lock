@@ -1059,6 +1059,7 @@ dependencies = [
     { name = "gateway" },
     { name = "ingestion" },
     { name = "matplotlib" },
+    { name = "pyyaml" },
     { name = "schemas" },
     { name = "simulator" },
 ]
@@ -1092,6 +1093,7 @@ requires-dist = [
     { name = "gateway", editable = "services/gateway" },
     { name = "ingestion", editable = "services/ingestion" },
     { name = "matplotlib", specifier = ">=3.11.2" },
+    { name = "pyyaml", specifier = ">=6.0" },
     { name = "schemas", editable = "libs/schemas" },
     { name = "simulator", editable = "simulator" },
 ]

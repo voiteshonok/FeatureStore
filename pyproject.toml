@@ -10,6 +10,7 @@ dependencies = [
     "detection",
     "gateway",
     "matplotlib>=3.11.2",
+    "pyyaml>=6.0",
 ]
 
 [dependency-groups]
@@ -50,6 +51,7 @@ testpaths = [
     "experiments/rebuild/tests",
     "experiments/restart/tests",
     "experiments/alert_latency/tests",
+    "experiments/final/tests",
     "tools/pan_scan/tests",
     "tools/seed_log/tests",
     "tests/docs",
@@ -96,6 +98,7 @@ src = [
     "experiments/rebuild",
     "experiments/restart",
     "experiments/alert_latency",
+    "experiments/final",
     "tools",
 ]
 
@@ -112,6 +115,7 @@ select = ["E", "F", "I", "B", "UP", "S", "ASYNC"]
 "experiments/rebuild/*.py" = ["S603", "S607"]
 "experiments/restart/*.py" = ["S603", "S607"]
 "experiments/alert_latency/*.py" = ["S603", "S607"]
+"experiments/final/*.py" = ["S603", "S607"]
 "tools/seed_log/seed.py" = ["S603", "S607"]
 
 [tool.mypy]

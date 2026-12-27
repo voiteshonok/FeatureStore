@@ -1,0 +1,13 @@
+# pan-scan artifact
+
+Stand was not available when `make exp-final` last ran.
+Re-run with the compose stack up:
+
+```bash
+make secret up
+make pan-scan | tee experiments/results/final/pan-scan.txt
+```
+
+NFR-8 (0 card-number patterns) is enforced by `tools/pan_scan` and the
+e2e suite; this file is the diploma-facing capture of that scan.
+status: pending_stand

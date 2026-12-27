@@ -7,6 +7,7 @@ import json
 import os
 import platform
 import re
+import signal
 import subprocess
 import sys
 import time
@@ -17,6 +18,7 @@ from typing import Any, cast
 
 import httpx
 import yaml
+from parity.oracle_sql import clickhouse_client
 
 from failures.faults import (
     SCENARIOS,
@@ -42,6 +44,12 @@ from failures.report import (
     plot_redis_stop_statuses,
     write_statuses_csv,
 )
+from failures.sql_oracle import (
+    oracle_counts,
+    phase_rate,
+    recheck_fresh_rows,
+    stats_from_jsonl,
+)
 from failures.summary import write_summary
 
 _ROOT = Path(__file__).resolve().parents[2]
@@ -49,6 +57,8 @@ _COMPOSE = ["docker", "compose", "-f", str(_ROOT / "infra" / "docker-compose.yml
 _RESULTS = _ROOT / "experiments" / "results"
 _LOAD_JS = _ROOT / "experiments" / "load" / "features.js"
 _SAMPLE_TOKENS = _ROOT / "experiments" / "load" / "sample_tokens.py"
+# Heal (compose start + dependent recreate) sits between fault and recovery.
+_HEAL_BUDGET_S = 30
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -221,7 +231,7 @@ def _run_one(
                 f"TPS={tps}",
                 f"SEND_RATE={send_rate}",
                 f"SEED={seed}",
-                "RUN_ID=warm-fail",
+                f"RUN_ID=warm-fail-{seed}",
             ],
             cwd=_ROOT,
             env=env,
@@ -238,8 +248,14 @@ def _run_one(
     _wait_features_lag(prom_url, timeout_s=float(env.get("LAG_TIMEOUT_S", "1800")))
 
     total_load_s = baseline_s + duration_s + recovery_s
-    sim_duration = f"{total_load_s + 30}s"
+    # k6 must cover heal; a fixed baseline+fault+recovery timer ends mid-recovery
+    # on redis-stop, where compose start takes several seconds.
+    k6_duration_s = total_load_s + _HEAL_BUDGET_S
+    sim_duration = f"{k6_duration_s + 30}s"
     sim_name = f"fail-{component}-{fault}-sim"
+    live_seed = seed + 1
+    backfill_run_id = f"warm-fail-{seed}"
+    live_run_id = f"live-{component}-{fault}-{seed}"
     print(f"== live simulator {tps} TPS for {sim_duration} ==", flush=True)
     _run(["docker", "rm", "-f", sim_name], check=False, env=env)
     _run(
@@ -258,9 +274,9 @@ def _run_one(
             "--duration",
             sim_duration,
             "--seed",
-            str(seed),
+            str(live_seed),
             "--run-id",
-            f"live-{component}-{fault}",
+            live_run_id,
             "--url",
             "http://ingestion:8000",
         ],
@@ -271,11 +287,11 @@ def _run_one(
     tokens_path = out_dir / "tokens.json"
     shared_tokens = _RESULTS / f"{datetime.now(UTC).strftime('%Y%m%d')}-failures" / "tokens.json"
     reuse = Path(env.get("TOKENS_FILE", "")) if env.get("TOKENS_FILE") else None
-    if reuse is None:
+    if reuse is None and skip_setup:
+        # Same stand: reuse tokens harvested earlier in this pack.
         candidates = [
             root / "redis-stop" / "tokens.json",
             root / "tokens.json",
-            _ROOT / "experiments" / "load" / "tokens.json",
         ]
         reuse = next((p for p in candidates if p.exists()), None)
     if reuse is not None and reuse.exists():
@@ -350,7 +366,7 @@ def _run_one(
         "-e",
         f"RATE={rps}",
         "-e",
-        f"DURATION={total_load_s}s",
+        f"DURATION={k6_duration_s}s",
         "-e",
         f"TOKENS_FILE={load_tokens}",
         "--summary-export",
@@ -393,10 +409,15 @@ def _run_one(
         fault_end = time.time()
         phases.append(PhaseWindow("fault", fault_start, fault_end))
 
-        # Heal + recovery
+        # Heal is outside the fault window: Redis is coming back, so online
+        # stale/fresh answers are legal again. Leaving the prober in "fault"
+        # marks those probes illegal (redis-stop allows only fallback/default).
         print(f"== heal + recovery {recovery_s}s ==", flush=True)
+        prober.set_phase("heal")
+        heal_start = time.time()
         heal(handle, env=env)
         handle = None
+        phases.append(PhaseWindow("heal", heal_start, time.time()))
         prober.set_phase("recovery")
         prober.set_compare_mode("online")
         recover_start = time.time()
@@ -428,12 +449,9 @@ def _run_one(
         _write_json(out_dir / "config.json", invalid_config)
         return 1
     finally:
-        # Ensure k6 finishes
-        try:
-            k6_proc.wait(timeout=total_load_s + 120)
-        except subprocess.TimeoutExpired:
-            k6_proc.kill()
-            k6_proc.wait(timeout=30)
+        # Stop k6 after recovery so the load window matches the scenario,
+        # including heal. k6 writes --summary-export on SIGINT.
+        _stop_k6(k6_proc)
         prober.stop()
         try:
             oracle.stop()
@@ -447,8 +465,27 @@ def _run_one(
         return 1
     k6_summary = json.loads(k6_summary_path.read_text(encoding="utf-8"))
 
+    print("== wait offline writer lag == 0 before SQL oracle ==", flush=True)
+    _wait_offline_lag(prom_url, timeout_s=float(env.get("LAG_TIMEOUT_S", "1800")))
+    sql_error: str | None = None
+    try:
+        client = clickhouse_client()
+        try:
+            recheck_fresh_rows(out_dir / "prober.jsonl", client)
+        finally:
+            client.close()
+        prober.stats = stats_from_jsonl(out_dir / "prober.jsonl")
+    except Exception as exc:  # noqa: BLE001 — surface as INVALID, keep the pack
+        sql_error = f"SQL oracle recheck failed: {exc}"
+        print(sql_error, file=sys.stderr)
+        _invalidate_sql_placeholders(out_dir / "prober.jsonl", sql_error)
+        prober.stats = stats_from_jsonl(out_dir / "prober.jsonl")
+
     # Outside-fault error rate from prober phases baseline+recovery.
     outside = _outside_error_rate(prober.stats)
+    # Load gate stays on the planned baseline+fault+recovery window (T5.10).
+    # k6 itself runs through heal; counting heal seconds in the expected
+    # request total marks redis-stop INVALID when fallback latency rises.
     validity, validity_reasons = assess_validity(
         k6_summary=k6_summary,
         target_rps=float(rps),
@@ -458,6 +495,19 @@ def _run_one(
         delay_available=pumba_available(),
         fault=fault,
     )
+    baseline_value_match = phase_rate(out_dir / "prober.jsonl", phase="baseline", predicate="value")
+    if sql_error:
+        validity = "INVALID"
+        validity_reasons = [*validity_reasons, sql_error]
+    elif baseline_value_match is None:
+        validity = "INVALID"
+        validity_reasons = [*validity_reasons, "baseline value-match missing"]
+    elif baseline_value_match < 0.99:
+        validity = "INVALID"
+        validity_reasons = [
+            *validity_reasons,
+            f"baseline value-match {baseline_value_match:.4%} < 99%",
+        ]
 
     journal = collect_journal(
         since_s=phases[0].started_unix if phases else time.time(),
@@ -498,12 +548,17 @@ def _run_one(
             print(f"plot: {exc}", file=sys.stderr)
 
     k3_fault = compute_k3(prober.stats, phase="fault")
+    prober_path = out_dir / "prober.jsonl"
     config: dict[str, Any] = {
         "git_sha": _git_sha(),
         "component": component,
         "fault": fault,
         "rps": rps,
         "seed": seed,
+        "backfill_seed": seed,
+        "live_seed": live_seed,
+        "backfill_run_id": backfill_run_id,
+        "live_run_id": live_run_id,
         "baseline_s": baseline_s,
         "fault_duration_s": duration_s,
         "recovery_s": recovery_s,
@@ -532,6 +587,11 @@ def _run_one(
         "rewind_events": rewind_events,
         "k3_fault": k3_fault,
         "k3_all": prober.stats.k3(),
+        "k3_status_fault": phase_rate(prober_path, phase="fault", predicate="status"),
+        "k3_values_fault": phase_rate(prober_path, phase="fault", predicate="value"),
+        "k3_status_baseline": phase_rate(prober_path, phase="baseline", predicate="status"),
+        "baseline_value_match": baseline_value_match,
+        "oracle_counts": oracle_counts(prober_path),
         "k6_failed_rate": k6_failed_rate(k6_summary),
         "k6_non_fresh": k6_non_fresh,
         "prober_non_fresh": prober_non_fresh,
@@ -675,6 +735,18 @@ def _outside_error_rate(stats: Any) -> float | None:
     return bad / total
 
 
+def _stop_k6(proc: subprocess.Popen[str]) -> None:
+    """Ask k6 to finish and write its summary. SIGINT matches a Ctrl-C stop."""
+    if proc.poll() is not None:
+        return
+    proc.send_signal(signal.SIGINT)
+    try:
+        proc.wait(timeout=60)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait(timeout=10)
+
+
 def _wait_features_lag(prom_url: str, *, timeout_s: float) -> None:
     deadline = time.monotonic() + timeout_s
     while True:
@@ -683,6 +755,40 @@ def _wait_features_lag(prom_url: str, *, timeout_s: float) -> None:
             return
         if time.monotonic() >= deadline:
             print(f"warning: features lag still {lag!r}, continuing", flush=True)
+            return
+        time.sleep(5.0)
+
+
+def _invalidate_sql_placeholders(path: Path, reason: str) -> None:
+    """Drop deferred fresh/stale value_ok placeholders when the SQL oracle fails."""
+    if not path.exists():
+        return
+    rows: list[str] = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        try:
+            row = json.loads(line)
+        except json.JSONDecodeError:
+            rows.append(line)
+            continue
+        if isinstance(row, dict) and row.get("oracle") == "sql":
+            row["value_ok"] = False
+            row["value_reasons"] = [reason]
+            row["k3_ok"] = False
+            rows.append(json.dumps(row, ensure_ascii=False, default=str))
+        else:
+            rows.append(line)
+    path.write_text("\n".join(rows) + ("\n" if rows else ""), encoding="utf-8")
+
+
+def _wait_offline_lag(prom_url: str, *, timeout_s: float) -> None:
+    """SQL oracle needs events FINAL; wait until the offline writer is caught up."""
+    deadline = time.monotonic() + timeout_s
+    while True:
+        lag = _prom_value(prom_url, "sum(offline_consumer_lag)")
+        if lag is not None and lag <= 0:
+            return
+        if time.monotonic() >= deadline:
+            print(f"warning: offline lag still {lag!r}, continuing", flush=True)
             return
         time.sleep(5.0)
 

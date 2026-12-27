@@ -1,0 +1,24 @@
+{
+  "ts": "2026-11-27T21:14:08.404057+00:00",
+  "phase": "baseline",
+  "http_status": 200,
+  "source": "online",
+  "status_legal": true,
+  "card_token": "9f3b46e0ae556ef986837b3c1aafb6c5dc961b27fe36a30c0d2c0b28857e0fe1",
+  "merchant_id": "m280",
+  "snapshot_oracle": {
+    "card_cnt_24h": 1,
+    "card_sum_24h": 1727
+  },
+  "features": {
+    "card_cnt_1m": {"value": 0, "status": "fresh"},
+    "card_cnt_1h": {"value": 4, "status": "fresh"},
+    "card_cnt_24h": {"value": 4, "status": "fresh"},
+    "card_sum_1m": {"value": 0, "status": "fresh"},
+    "card_sum_1h": {"value": 6908, "status": "fresh"},
+    "card_sum_24h": {"value": 6908, "status": "fresh"},
+    "geo_velocity_kmh": {"value": 0.0, "status": "fresh"},
+    "merchant_cnt_24h": {"value": 6, "status": "fresh"},
+    "merchant_decline_rate_24h": {"value": 0.0, "status": "fresh"}
+  }
+}

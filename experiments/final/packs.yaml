@@ -1,0 +1,24 @@
+# Pinned measurement packs for `make exp-final`.
+# Paths are relative to the repository root. Do not use "latest by date".
+#
+# evidence:
+#   pack path — committed VALID pack; numbers come from that pack
+#   valid     — BA Table 2.1 / 2.7
+#   ladder    — supporting read-path ladder
+#   code      — implemented and tested; no load pack required
+
+repo_root_relative: true
+
+k1_ladder_online: experiments/results/20261219-ladder-pipeline
+k1_ladder_pre_fix: experiments/results/20261219-ladder-baseline
+k3_redis_stop: experiments/results/20261219-failures/redis-stop
+k3_clickhouse_stop: experiments/results/20261219-failures/clickhouse-stop
+k3_summary: experiments/results/20261219-failures/summary.md
+k4_parity: experiments/results/20261213-parity-stand
+k5_rebuild: experiments/results/20261213-k5-rebuild
+nfr3_alert: experiments/results/20261221-nfr3-alert-latency
+nfr5_restart: experiments/results/20261213-nfr5-restart-both
+
+k1_k2_under_write: valid
+k3_formal_10min: valid
+nfr11_scale: valid

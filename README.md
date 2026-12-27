@@ -88,6 +88,9 @@ make rebuild
 make exp-parity              # K4 online vs ClickHouse FINAL
 make exp-rebuild             # K5 rebuild timing + post-parity
 make exp-restart TARGET=both # NFR-5 kill -9 writers under load
+make exp-final               # diploma KPI table + charts
+# preddefense demo: docs/guides/demo.md
+make demo-check && make demo
 ```
 
 `make backfill` runs the simulator image once. It does not start with the `sim` profile, so a live simulator and a warmup are not launched together. The default is 3 minutes of history at 200 TPS: 36,000 primary events, plus duplicates and retries. At the measured ingestion rate of about 130 posts per second that finishes in about 5 minutes. `--send-rate` stays a ceiling of 2,000/s; the JSON line reports the event count, elapsed time, achieved post rate, `http_422`, `http_503`, and the `event_time` bounds. A full day is `make backfill BACKFILL=23h`. `--backfill` must be shorter than 24 h, because ingestion rejects older events. The warmup posts to ingestion, which publishes the accepted events to Kafka.
@@ -112,9 +115,11 @@ session (dev key in `infra/.env.example`). Exported specs:
 
 ## Degradation demo
 
-With the stack up (`make secret up`) and the dashboard at http://localhost:8081:
+Full script: [docs/guides/demo.md](docs/guides/demo.md). With the stack up
+(`make secret up`) and the dashboard at http://localhost:8081:
 
 ```bash
+make demo-check
 make chaos-redis-stop    # features serve fallback; dashboard → Fallback mode (≤10 s)
 make chaos-redis-start   # restore Redis + online writer/api → normal
 # Redis data loss → rebuild (ADR-023 + ADR-024):
@@ -122,7 +127,10 @@ make chaos-redis-flush   # FLUSHALL → store_uninitialized fallback
 make rebuild             # replay transactions.raw → restore fs:meta
 ```
 
-Measured K3 packs: [`experiments/results/20261127-failures/summary.md`](experiments/results/20261127-failures/summary.md).
+KPI table for the evaluation chapter:
+[`experiments/results/final/summary.md`](experiments/results/final/summary.md).
+K3 smoke packs (oracle-fixed):
+[`experiments/results/20261219-failures/`](experiments/results/20261219-failures/).
 K5 rebuild pack: [`experiments/results/20261213-k5-rebuild/`](experiments/results/20261213-k5-rebuild/).
 Semantics: [ADR-023](docs/adr/023-fallback-serving.md), [ADR-024](docs/adr/024-online-store-rebuild.md).
 

@@ -3,7 +3,7 @@
 #
 # evidence:
 #   pack path — committed VALID pack; numbers come from that pack
-#   valid     — BA Table 2.1 / 2.7 target used as measured value
+#   valid     — BA Table 2.1 / 2.7
 #   ladder    — supporting read-path ladder
 #   code      — implemented and tested; no load pack required
 

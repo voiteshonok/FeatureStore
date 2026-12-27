@@ -1,0 +1,120 @@
+{
+  "GATEWAY_RATE_LIMIT": "400/second",
+  "backfill": {
+    "achieved_tps": 72.26306796729227,
+    "depth": "1m",
+    "send_rate": 2000.0,
+    "tps": 100.0
+  },
+  "backfill_run_id": "warm-fail-42",
+  "backfill_seed": 42,
+  "baseline_s": 10,
+  "baseline_value_match": 1.0,
+  "component": "clickhouse",
+  "container_memory_limits": {
+    "baseline-api": "512m",
+    "baseline-writer": "512m",
+    "clickhouse": "4g",
+    "dashboard": "256m",
+    "detection": "512m",
+    "features-api": "1g",
+    "features-offline": "512m",
+    "features-worker": "512m",
+    "gateway": "512m",
+    "ingestion": "512m",
+    "kafka": "2g",
+    "postgres": "8g",
+    "prometheus": "512m",
+    "redis": "3g"
+  },
+  "created_at": "2026-12-19T13:34:32.167511+00:00",
+  "detect_s": null,
+  "fault": "stop",
+  "fault_duration_s": 20,
+  "git_sha": "32e9419060b9cb3ecabbedd7c8a779f5573b5a8e",
+  "host": {
+    "cpu_count": 12,
+    "hostname": "hp",
+    "mem_total": "31962680 kB",
+    "platform": "Linux-7.0.0-48-generic-x86_64-with-glibc2.43",
+    "python": "3.13.13"
+  },
+  "journal_by_reason": {
+    "both_stores_down": 8,
+    "no_data": 186,
+    "redis_timeout": 2
+  },
+  "journal_expected": 98,
+  "journal_match": true,
+  "journal_unique": 98,
+  "k3_all": 1.0,
+  "k3_fault": 1.0,
+  "k3_status_baseline": 1.0,
+  "k3_status_fault": 1.0,
+  "k3_values_fault": 1.0,
+  "k6_failed_rate": 0.0,
+  "k6_non_fresh": 98.0,
+  "l_rps_note": "L=50 from ladder 20261118; F7 VALID pack not available",
+  "live_run_id": "live-clickhouse-stop-42",
+  "live_seed": 43,
+  "oracle_counts": {
+    "sql": 229
+  },
+  "phases": [
+    {
+      "ended_unix": 1797687193.6014426,
+      "name": "baseline",
+      "started_unix": 1797687183.6012263
+    },
+    {
+      "ended_unix": 1797687220.2584913,
+      "name": "fault",
+      "started_unix": 1797687193.8620496
+    },
+    {
+      "ended_unix": 1797687236.1011891,
+      "name": "recovery",
+      "started_unix": 1797687226.1010578
+    }
+  ],
+  "prober": {
+    "by_phase": {
+      "baseline": {
+        "http_ok": 47,
+        "k3_ok": 47,
+        "status_legal": 47,
+        "total": 47,
+        "value_ok": 47
+      },
+      "fault": {
+        "http_ok": 132,
+        "k3_ok": 132,
+        "status_legal": 132,
+        "total": 132,
+        "value_ok": 132
+      },
+      "recovery": {
+        "http_ok": 50,
+        "k3_ok": 50,
+        "status_legal": 50,
+        "total": 50,
+        "value_ok": 50
+      }
+    },
+    "by_source": {
+      "online": 229
+    },
+    "k3_ok": 229,
+    "total": 229
+  },
+  "prober_non_fresh": 0,
+  "rebalances": 0.0,
+  "recover_s": 0.20611855600054696,
+  "recovery_s": 10,
+  "rewind_events": 0.0,
+  "rps": 50,
+  "seed": 42,
+  "short": false,
+  "validity": "VALID",
+  "validity_reasons": []
+}

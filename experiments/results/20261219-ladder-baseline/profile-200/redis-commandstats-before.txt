@@ -1,0 +1,7 @@
+# Commandstats
+cmdstat_exists:calls=4,usec=17,usec_per_call=4.25,rejected_calls=0,failed_calls=0
+cmdstat_evalsha:calls=4,usec=270,usec_per_call=67.50,rejected_calls=0,failed_calls=0
+cmdstat_hset:calls=4,usec=35,usec_per_call=8.75,rejected_calls=0,failed_calls=0
+cmdstat_auth:calls=2,usec=16,usec_per_call=8.00,rejected_calls=0,failed_calls=0
+cmdstat_config|resetstat:calls=1,usec=103,usec_per_call=103.00,rejected_calls=0,failed_calls=0
+cmdstat_slowlog|reset:calls=1,usec=0,usec_per_call=0.00,rejected_calls=0,failed_calls=0

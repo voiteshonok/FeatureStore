@@ -19,7 +19,7 @@ from redis.exceptions import NoScriptError
 from schemas import FeatureSpec, for_entity
 from schemas.catalog import Entity
 
-_MERCHANT_READ_LUA = (
+MERCHANT_READ_LUA = (
     importlib.resources.files("features").joinpath("merchant_read.lua").read_text(encoding="utf-8")
 )
 _MERCHANT_READ_SHA_ATTR = "_featurestore_merchant_read_sha"
@@ -188,6 +188,13 @@ async def card_stream_features(
             withscores=True,
         )
     )
+    return card_features_from_range(raw, t_ms)
+
+
+def card_features_from_range(raw: object, t_ms: int) -> dict[str, int | float]:
+    """Aggregate one ``ZRANGEBYSCORE`` reply into card stream features."""
+    specs = stream_specs("card")
+    features: dict[str, int | float] = {spec.name: 0 for spec in specs}
     scored = _scored_members(raw)
     for spec in specs:
         start = t_ms - window_ms(spec)
@@ -204,7 +211,7 @@ async def card_stream_features(
 
 async def load_merchant_read_script(redis: Redis) -> str:
     """``SCRIPT LOAD`` merchant_read.lua and cache the SHA on the client."""
-    sha = await _await(redis.script_load(_MERCHANT_READ_LUA))
+    sha = await _await(redis.script_load(MERCHANT_READ_LUA))
     text = sha.decode() if isinstance(sha, bytes) else str(sha)
     setattr(redis, _MERCHANT_READ_SHA_ATTR, text)
     return text
@@ -220,7 +227,6 @@ async def merchant_stream_features(
     One ``mfeat:{id}`` hash holds hour and minute fields; ``merchant_read.lua``
     sums the ADR-016 plan in a single EVAL (ADR-016).
     """
-    specs = stream_specs("merchant")
     current = minute_bucket(t_ms)
     first = current - MERCHANT_BUCKETS + 1
     total_count, total_declined = await _merchant_window_sum(
@@ -229,6 +235,12 @@ async def merchant_stream_features(
         first,
         current,
     )
+    return merchant_features_from_sum(total_count, total_declined)
+
+
+def merchant_features_from_sum(total_count: int, total_declined: int) -> dict[str, int | float]:
+    """Merchant stream features from the 24 h count and declined totals."""
+    specs = stream_specs("merchant")
     features: dict[str, int | float] = {}
     for spec in specs:
         if spec.agg == "count":

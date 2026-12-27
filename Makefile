@@ -4,7 +4,7 @@ PROFILES := --profile baseline --profile sim --profile tools
 KAFKA_BOOTSTRAP := localhost:9092
 KAFKA_TOPICS := /opt/kafka/bin/kafka-topics.sh
 
-.PHONY: up down logs ps topics secret lint typecheck test test-int test-e2e clean openapi docs-lint docs-build docs-mock pan-scan audit obs-up baseline-up backfill seed-log rebuild demo exp-k1k2 exp-k1k2-short exp-ladder exp-failure exp-failures-all exp-parity exp-rebuild exp-restart chaos-redis-stop chaos-redis-start chaos-redis-flush
+.PHONY: up down logs ps topics secret lint typecheck test test-int test-e2e clean openapi docs-lint docs-build docs-mock pan-scan audit obs-up baseline-up backfill seed-log rebuild demo demo-up demo-burst demo-reset demo-check exp-k1k2 exp-k1k2-short exp-ladder exp-failure exp-failures-all exp-parity exp-rebuild exp-restart exp-alert-latency exp-final chaos-redis-stop chaos-redis-start chaos-redis-flush
 
 up:
 	$(COMPOSE) up -d --wait kafka postgres redis clickhouse
@@ -53,6 +53,27 @@ demo: up
 		--seed 42 \
 		--anomalies \
 		--url http://ingestion:8000
+
+# Thin wrappers for the preddefense demo script (docs/guides/demo.md).
+demo-up: up
+	@echo "stack up; dashboard http://localhost:8081"
+
+demo-burst:
+	$(COMPOSE) --profile sim run --rm simulator \
+		burst --card-index $(or $(CARD),0) --count $(or $(COUNT),12) \
+		--seed $(or $(SEED),42) --url http://ingestion:8000
+
+demo-reset: chaos-redis-start
+	@echo "Redis started; worker/api restarted"
+
+demo-check:
+	@bash docs/guides/scripts/demo-check.sh
+
+# Diploma KPI table + charts from pinned packs (experiments/final/packs.yaml).
+exp-final:
+	PYTHONPATH=experiments uv run python -m final.build
+	@echo "Optional: refresh pan-scan with the stand up:"
+	@echo "  make pan-scan | tee experiments/results/final/pan-scan.txt"
 
 # First K1/K2 + Redis memory pack → experiments/results/<date>-k1-k2/
 # Default warm-up BACKFILL=30s (fast catch-up). Override BACKFILL=3m or 23h as needed.
@@ -119,6 +140,14 @@ exp-rebuild:  ## RUNS=3 EVENTS=1000000 SEED=42 SKIP_SEED= PARITY_TIMEOUT_S=3600
 		--parity-timeout-s $(or $(PARITY_TIMEOUT_S),3600) \
 		$(if $(filter 1,$(SKIP_SEED)),--skip-seed,) \
 		$(if $(BOTTLENECK_NOTE),--bottleneck-note "$(BOTTLENECK_NOTE)",)
+
+# NFR-3: event → operator SSE alert latency (idle + 200 TPS load).
+exp-alert-latency:  ## REPEATS=20 SEED=42 TPS=200
+	set -a && . infra/.env && set +a && \
+	PYTHONPATH=experiments uv run python -m alert_latency.run \
+		--repeats $(or $(REPEATS),20) \
+		--seed $(or $(SEED),42) \
+		--tps $(or $(TPS),200)
 
 # NFR-5: kill -9 writers under simulator load; full counts + parity 100%.
 exp-restart:  ## TARGET=online|offline|both TPS=200 DURATION=300 KILLS=3 INTERVAL=60 SEED=42

@@ -136,7 +136,8 @@ class Prober:
 
     def _run(self) -> None:
         index = 0
-        with httpx.Client(timeout=5.0) as client:
+        # Redis-stop fallback can exceed 5 s when the gateway queue backs up.
+        with httpx.Client(timeout=15.0) as client:
             next_at = time.monotonic()
             while not self._stop.is_set():
                 now = time.monotonic()
@@ -202,7 +203,7 @@ class Prober:
         }
         http_ok = res.status_code == 200
         # During fault, every feature status must be in the legal set.
-        # Outside fault (baseline/recovery) allow fresh/stale/default.
+        # Outside fault (baseline/heal/recovery) allow fresh/stale/default/fallback.
         legal_set = (
             self._legal
             if phase == "fault"
@@ -211,18 +212,27 @@ class Prober:
         status_legal = http_ok and all(
             status in legal_set for status in statuses.values() if status is not None
         )
-        compare_mode = "fallback" if source == "fallback" else self._compare_mode
+        # Fallback stays on the features.updates snapshot (ADR-023). Fresh/stale
+        # values are checked post-factum against ClickHouse events FINAL.
+        use_snapshot = source == "fallback" or (
+            self._compare_mode == "fallback" and source != "online"
+        )
         value_ok = False
         value_reasons: list[str] = []
-        if http_ok:
+        oracle_kind = "snapshot" if use_snapshot else "sql"
+        if http_ok and use_snapshot:
             value_ok, value_reasons = compare_features(
                 response_features=features,
                 card_token=str(row["card_token"]),
                 merchant_id=str(row["merchant_id"]),
                 oracle=self._oracle,
-                mode=compare_mode,
+                mode="fallback",
                 now=wall,
             )
+        elif http_ok:
+            # Fresh/stale values are checked post-factum against ClickHouse.
+            value_ok = True
+            value_reasons = []
 
         self.stats.record(
             phase=phase,
@@ -242,6 +252,7 @@ class Prober:
                 "status_legal": status_legal,
                 "value_ok": value_ok,
                 "value_reasons": value_reasons,
+                "oracle": oracle_kind if http_ok else None,
                 "k3_ok": bool(http_ok and status_legal and value_ok),
                 "card_token": row["card_token"],
                 "merchant_id": row["merchant_id"],

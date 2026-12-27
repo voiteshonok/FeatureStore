@@ -18,10 +18,10 @@ def build_summary(results_root: Path, *, cut_reasons: Sequence[str] | None = Non
         "L = **50 RPS** (ladder 20261118; not a VALID F7 pack).",
         "",
         (
-            "| Component | Fault | Validity | K3 (fault) | Detect s | "
-            "Recover s | Rebalances | Journal match |"
+            "| Component | Fault | Validity | K3 (fault) | K3 status | K3 values | "
+            "Baseline value-match | Detect s | Recover s | Rebalances | Journal match |"
         ),
-        "| --- | --- | --- | --- | --- | --- | --- | --- |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
     ]
     seen: set[tuple[str, str]] = set()
     for component, fault in SCENARIOS:
@@ -65,16 +65,20 @@ def _row(folder: Path, component: str, fault: str) -> str:
     config = _load_json(folder / "config.json")
     report = folder / "report.md"
     if config is None and not report.exists():
-        return f"| {component} | {fault} | missing | — | — | — | — | — |"
+        return f"| {component} | {fault} | missing | — | — | — | — | — | — | — | — |"
     validity = (config or {}).get("validity", "UNKNOWN")
     k3 = (config or {}).get("k3_fault")
+    k3_status = (config or {}).get("k3_status_fault")
+    k3_values = (config or {}).get("k3_values_fault")
+    baseline_values = (config or {}).get("baseline_value_match")
     detect = (config or {}).get("detect_s")
     recover = (config or {}).get("recover_s")
     rebalances = (config or {}).get("rebalances")
     journal_match = (config or {}).get("journal_match")
     match = journal_match if journal_match is not None else "—"
     return (
-        f"| {component} | {fault} | {validity} | {_pct(k3)} | {_num(detect)} | "
+        f"| {component} | {fault} | {validity} | {_pct(k3)} | {_pct(k3_status)} | "
+        f"{_pct(k3_values)} | {_pct(baseline_values)} | {_num(detect)} | "
         f"{_num(recover)} | {_num(rebalances)} | {match} |"
     )
 

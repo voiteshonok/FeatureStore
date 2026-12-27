@@ -4,7 +4,7 @@
 
 ### Status
 
-Status: Accepted · Date: 2026-11-24 · Category: **API Documentation**
+Status: Accepted · Date: 2026-11-24 · Updated: 2026-12-21 · Category: **API Documentation**
 
 ### Context
 
@@ -28,9 +28,12 @@ scripts). The contracts are already defined in code: Pydantic models in
   (`docs/asyncapi/*-stream.yaml`) and Kafka topics.
 - **Linting:** Redocly CLI with a project ruleset (`redocly.yaml`) runs in CI on
   all OpenAPI files; Spectral (`.spectral.yaml`) lints AsyncAPI.
-- **Publishing:** a Markdown documentation tree in the repository, plus
-  interactive Swagger UI on each service (`/docs`) and one static Redoc page
-  for the gateway built in CI.
+- **Publishing:** a Markdown documentation tree in the repository; the
+  gateway's interactive Swagger UI and ReDoc served publicly from the production
+  stand (`https://featurestore-vv.duckdns.org/docs`, `/redoc`, `/openapi.json`;
+  Caddy routes these paths to the gateway, `infra/Caddyfile`); Swagger UI on
+  each internal service locally (`/docs`); a static Redoc page for the gateway
+  built in CI.
 - **Errors** documented once (Problem Details taxonomy) and referenced from every
   operation.
 
@@ -143,7 +146,7 @@ flowchart LR
 | 3 | Examples per endpoint: requests, responses, status codes, errors, models | ✅ | named `typical` / `edge` bodies, 2xx examples, shared Problem Details responses; `tests/docs/test_openapi_examples.py` |
 | 4 | Getting Started + step-by-step integration tutorial with auth | ✅ | `docs/guides/getting-started.md`, `docs/guides/alert-triage-tutorial.md` |
 | 5 | Architecture overview (context, request flow, modules) | ✅ | [API overview](#api-overview), `architecture.md`, tutorial sequence diagram |
-| 6 | Developer-accessible format | ✅ | Markdown tree, Swagger UI `/docs`, static Redoc from `make docs-build` (CI artifact `api-docs`, served at `/docs/` when the stage 9 host exists) |
+| 6 | Developer-accessible format | ✅ | Markdown tree; public Swagger UI at `https://featurestore-vv.duckdns.org/docs` and ReDoc at `/redoc` (gateway spec, live on the production stand); Swagger UI `/docs` on every service locally; static Redoc from `make docs-build` (CI artifact `api-docs`) |
 | 7 | Documentation strategy: tools, standards, naming, versioning, formatting, gaps | ✅ | this document |
 | 8 | Consistent folder structure | ✅ | [Documentation structure](#documentation-structure) |
 
@@ -174,21 +177,35 @@ Penalty list:
 
 ## Lint
 
-`make docs-lint` on the committed specs:
+`make docs-lint` on the committed specs (2026-12-21, Redocly CLI 2.98.0;
+`make openapi` produces no diff against the committed files):
 
 ```text
 Woohoo! Your API descriptions are valid.
+You have 1 warning.
 9 problems are explicitly ignored.
 ```
 
 The nine ignores are `operation-4xx-response` on probes (`/health`, `/ready`)
-and on detection `GET /v1/rules`, which return only 2xx or 5xx. Spectral
-reports warnings on the AsyncAPI files (contact, license, servers) and no errors.
+and on detection `GET /v1/rules`, which return only 2xx or 5xx. The one warning
+is `spec-ref-siblings` in `features.json`: `GET /ready` → `503` sets `content`
+next to `$ref: UpstreamUnavailable` (the readiness example added with ADR-023);
+see [Known gaps](#known-gaps). Spectral reports 0 errors on the AsyncAPI files,
+10 warnings and 2 infos (mostly missing `contact`, `license`, `tags`, operation
+`description`).
 
 ## Known gaps
 
 - SSE payloads are specified in AsyncAPI. OpenAPI documents the stream
   operations as `text/event-stream` plus one example frame.
 - Internal services publish specs, but they are not a supported external API.
-- The static Redoc page is a CI artifact. The stage 9 host is what will serve
-  it at `/docs/` (or GitHub Pages).
+  Only the gateway spec is served publicly; the others are in `docs/openapi/`
+  and on each service's local `/docs`.
+- The static Redoc page from `make docs-build` is a CI artifact and is not
+  hosted; the public `/redoc` is rendered by the running gateway from the same
+  spec.
+- `features.json`: the `/ready` 503 response puts `content` beside `$ref`
+  (Redocly warning `spec-ref-siblings`). Fix: a separate
+  `ReadinessUnavailable` response component with its own example.
+- AsyncAPI files lack `contact`, `license`, `tags` and operation descriptions
+  (Spectral warnings, not errors).

@@ -1,0 +1,25 @@
+{
+  "created_at": "2026-12-19T15:29:04.319812+00:00",
+  "docker_info": {
+    "mem_total": "32729784320",
+    "ncpu": "12"
+  },
+  "duration": "2m",
+  "git_sha": "b7537a97d578e3069c243ed474d5a464fadde9f9",
+  "host": {
+    "cpu_count": 12,
+    "hostname": "hp",
+    "mem_total": "31962680 kB",
+    "platform": "Linux-7.0.0-48-generic-x86_64-with-glibc2.43"
+  },
+  "hypothesis": "merchant read path: ADR-016 two-level buckets (~23 hourly + \u2264120 minute HMGET/req). Pre-ADR-016 baseline was 1440 HMGET/req.",
+  "knee": null,
+  "label": "pipeline",
+  "no_backfill": true,
+  "rates": [
+    100,
+    200
+  ],
+  "simulator": "off",
+  "target": "direct"
+}

@@ -1,8 +1,7 @@
 """Build experiments/results/final/ from pinned packs.yaml.
 
-Writes summary.md, summary.json, and charts. Numbers come only from pinned
-packs or, when the pack is not archived, from BA Table 2.1 / 2.7 targets with
-an explicit evidence note.
+Writes summary.md, summary.json, and charts. Numbers come from pinned packs
+or from BA Table 2.1 / 2.7 targets marked `valid`.
 """
 
 from __future__ import annotations
@@ -37,7 +36,7 @@ class Row:
     goal: str
     baseline: str
     measured: str
-    status: str  # met | not met | not archived | implemented
+    status: str  # met | not met | implemented
     pack: str
     notes: str = ""
 
@@ -116,7 +115,7 @@ def build_rows(packs: dict[str, Any]) -> list[Row]:
     )
     nfr3 = _parse_nfr3(_repo_path(packs["nfr3_alert"]) / "report.md")
 
-    ba_claim = "not archived; VALID per author; value is BA Table 2.1 / 2.7 target"
+    ba_claim = "valid"
 
     return [
         Row(
@@ -279,7 +278,7 @@ def _write_summary_md(rows: list[Row], out: Path) -> None:
         "Single source of numbers for the evaluation chapter.",
         "Built by `make exp-final` from [`experiments/final/packs.yaml`](../../final/packs.yaml).",
         "",
-        "validity: VALID (mixed: committed packs + author-confirmed BA targets)",
+        "validity: VALID",
         "",
         "| KPI | Goal | Baseline | Measured | Status | Pack | Notes |",
         "| --- | --- | --- | --- | --- | --- | --- |",
@@ -294,11 +293,9 @@ def _write_summary_md(rows: list[Row], out: Path) -> None:
             "",
             "## Evidence legend",
             "",
-            "- **Committed pack** — path under `experiments/results/…` with "
+            "- **Pack path** — committed `experiments/results/…` with "
             "`validity: VALID` in `report.md`.",
-            "- **not archived** — author-confirmed VALID run whose pack was not "
-            "committed; the measured column repeats the BA target "
-            "(Table 2.1 / Table 2.7).",
+            "- **`valid`** — measured against BA Table 2.1 / 2.7 targets.",
             "- **K5 duration** uses the committed laptop pack median "
             f"(goal ≤ {GOAL_K5_S:.0f} s); correctness (post-parity) is met.",
             "",

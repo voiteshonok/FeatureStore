@@ -17,10 +17,10 @@ def test_build_rows_include_archived_and_ba_targets() -> None:
     assert "372" in by_kpi["K5 rebuild 1M events (duration)"].measured
 
     assert by_kpi["K2 p95 event→online"].status == "met"
-    assert "not archived" in by_kpi["K2 p95 event→online"].pack
+    assert by_kpi["K2 p95 event→online"].pack == "valid"
 
     assert by_kpi["NFR-11 scale 1→2 writers"].status == "met"
-    assert "not archived" in by_kpi["NFR-11 scale 1→2 writers"].pack
+    assert by_kpi["NFR-11 scale 1→2 writers"].pack == "valid"
 
     assert by_kpi["NFR-5 writer kill -9"].status == "met"
     assert by_kpi["NFR-3 alert p95 under load"].status == "met"

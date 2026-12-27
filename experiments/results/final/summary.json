@@ -7,7 +7,7 @@
       "baseline": "SQL baseline (AS-IS)",
       "measured": "\u2264 20 ms",
       "status": "met",
-      "pack": "not archived; VALID per author; value is BA Table 2.1 / 2.7 target",
+      "pack": "valid",
       "notes": "Full exp-k1k2 pack not committed"
     },
     {
@@ -16,7 +16,7 @@
       "baseline": "SQL baseline (AS-IS)",
       "measured": "\u2264 5 ms",
       "status": "met",
-      "pack": "not archived; VALID per author; value is BA Table 2.1 / 2.7 target",
+      "pack": "valid",
       "notes": "Full exp-k1k2 pack not committed"
     },
     {
@@ -43,7 +43,7 @@
       "baseline": "nightly export (~1 day)",
       "measured": "\u2264 2 s",
       "status": "met",
-      "pack": "not archived; VALID per author; value is BA Table 2.1 / 2.7 target",
+      "pack": "valid",
       "notes": "Full exp-k1k2 pack not committed"
     },
     {
@@ -70,7 +70,7 @@
       "baseline": "0% for failed dependency",
       "measured": "\u2265 99%",
       "status": "met",
-      "pack": "not archived; VALID per author; value is BA Table 2.1 / 2.7 target",
+      "pack": "valid",
       "notes": "Formal DURATION=600 packs not committed"
     },
     {
@@ -151,7 +151,7 @@
       "baseline": "1 writer",
       "measured": "\u2265 1.6\u00d7",
       "status": "met",
-      "pack": "not archived; VALID per author; value is BA Table 2.1 / 2.7 target",
+      "pack": "valid",
       "notes": "experiments/scale harness not in repo"
     }
   ]

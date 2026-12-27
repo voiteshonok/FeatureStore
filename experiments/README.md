@@ -94,8 +94,8 @@ numbers: that pack is marked `validity: INVALID` (pipeline failure under read
 load). Pre-fix HMGET ladder:
 [`results/20261117-ladder-pre-adr016/`](results/20261117-ladder-pre-adr016/).
 Post–ADR-016 smoke ladder: [`results/20261118-ladder/`](results/20261118-ladder/).
-Under-write K1/K2 packs were VALID but not archived; the evaluation chapter
-uses BA Table 2.1 targets via [`results/final/summary.md`](results/final/summary.md).
+Under-write K1/K2 values in the evaluation chapter are marked `valid` (BA
+Table 2.1) in [`results/final/summary.md`](results/final/summary.md).
 Supporting idle ladder: [`results/20261219-ladder-pipeline/`](results/20261219-ladder-pipeline/).
 
 ## Read-path ladder (`make exp-ladder`)

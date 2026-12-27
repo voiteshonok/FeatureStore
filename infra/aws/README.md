@@ -8,7 +8,8 @@ with console screens: `docs/guides/deploy-aws.md`.
 | `config.sh` | both | Shared names and settings; sourced by every script |
 | `put-params.sh` | laptop | Fills `/featurestore/prod/*` in Parameter Store; generates secrets once |
 | `provision.sh` | laptop | Bucket, IAM role, security group, instance, Elastic IP, budget |
-| `remote-deploy.sh` | laptop | Sets `GIT_REF`, runs `deploy.sh` through Run Command, waits |
+| `remote-deploy.sh` | laptop, GitHub Actions | Sets `GIT_REF`, runs `deploy.sh` through Run Command, waits |
+| `github-oidc.sh` | laptop | OIDC provider and the deploy role for GitHub Actions (`.github/workflows/deploy.yml`) |
 | `teardown.sh` | laptop | Deletes what `provision.sh` created |
 | `user-data.sh` | instance | First boot: Docker, AWS CLI, swap, clone, first deploy |
 | `deploy.sh` | instance | Checkout, `fetch-env.sh`, build, start, topics, passwords, HTTPS check |

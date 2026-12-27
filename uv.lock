@@ -1058,8 +1058,6 @@ dependencies = [
     { name = "features" },
     { name = "gateway" },
     { name = "ingestion" },
-    { name = "matplotlib" },
-    { name = "pyyaml" },
     { name = "schemas" },
     { name = "simulator" },
 ]
@@ -1073,6 +1071,7 @@ dev = [
     { name = "hypothesis" },
     { name = "jsonschema" },
     { name = "kafka-python" },
+    { name = "matplotlib" },
     { name = "mypy" },
     { name = "pre-commit" },
     { name = "psycopg", extra = ["binary"] },
@@ -1092,8 +1091,6 @@ requires-dist = [
     { name = "features", editable = "services/features" },
     { name = "gateway", editable = "services/gateway" },
     { name = "ingestion", editable = "services/ingestion" },
-    { name = "matplotlib", specifier = ">=3.11.2" },
-    { name = "pyyaml", specifier = ">=6.0" },
     { name = "schemas", editable = "libs/schemas" },
     { name = "simulator", editable = "simulator" },
 ]
@@ -1107,6 +1104,7 @@ dev = [
     { name = "hypothesis", specifier = ">=6.170.15" },
     { name = "jsonschema", specifier = ">=4.26.0" },
     { name = "kafka-python", specifier = ">=3.0.13" },
+    { name = "matplotlib", specifier = ">=3.11.2" },
     { name = "mypy", specifier = ">=1.13" },
     { name = "pre-commit", specifier = ">=4.0" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.3.8" },

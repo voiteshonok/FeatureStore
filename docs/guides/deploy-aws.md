@@ -150,6 +150,15 @@ aws ssm get-parameter --profile featurestore --name /featurestore/prod/OPERATOR_
 
 ## 6. Deploying a new version
 
+**From GitHub:** merge a pull request `main` -> `release`. `.github/workflows/deploy.yml`
+runs the full CI and, if it passes, deploys that commit. One-time setup:
+`infra/aws/github-oidc.sh`, then the GitHub environment `production` (deployment branch
+`release` only) with the variable `AWS_DEPLOY_ROLE_ARN`.
+Rollback: Actions -> Deploy -> Run workflow -> branch `release`, `ref` = previous tag or
+commit (skips CI). Database schema changes are not rolled back.
+
+**From the laptop:**
+
 ```bash
 bash infra/aws/remote-deploy.sh <branch|tag|commit>
 ```

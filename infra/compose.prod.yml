@@ -60,10 +60,22 @@ services:
   kafka:
     environment:
       KAFKA_HEAP_OPTS: -Xms512m -Xmx768m
+    # kafka-topics.sh is a second JVM in this container. It needs its own heap,
+    # and on the production host the probe still takes about 20-30s.
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "KAFKA_HEAP_OPTS='-Xms32m -Xmx128m' /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list",
+        ]
+      interval: 15s
+      timeout: 60s
+      retries: 10
+      start_period: 60s
     deploy:
       resources:
         limits:
-          memory: 1536m
+          memory: 2g
 
   redis:
     command:
